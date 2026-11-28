@@ -26,6 +26,10 @@ import {
 import { exportDataFile } from '../platform/files';
 import { supportsWebDav } from '../platform/http';
 import {
+  loadWebDavCredentials,
+  saveWebDavCredentials,
+} from '../platform/webdavCredentials';
+import {
   MAX_DAILY_GOAL,
   MIN_DAILY_GOAL,
   isValidDailyGoal,
@@ -109,6 +113,8 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
     webdavSettings.username,
   );
   const [webdavPassword, setWebdavPassword] = useState('');
+  const [savedCredentials, setSavedCredentials] = useState<WebDavConfig | null>(null);
+  const [loadingCredentials, setLoadingCredentials] = useState(webdavAvailable);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<Notice | null>(null);
 
@@ -116,6 +122,38 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
     // Another tab may have imported settings or changed the goal/theme.
     setSettings(loadSettings());
   }, [version]);
+
+  useEffect(() => {
+    if (!webdavAvailable) return;
+
+    let active = true;
+    void loadWebDavCredentials()
+      .then((credentials) => {
+        if (!active || !credentials) return;
+        setSavedCredentials(credentials);
+        setWebdavUrl(credentials.url);
+        setWebdavUsername(credentials.username);
+      })
+      .catch(() => {
+        if (active) {
+          setSyncNotice({ tone: 'error', key: 'settings.sync.credentialsLoadError' });
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingCredentials(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [webdavAvailable]);
+
+  const savedPassword =
+    savedCredentials?.url === webdavUrl.trim() &&
+    savedCredentials.username === webdavUsername.trim()
+      ? savedCredentials.password
+      : undefined;
+  const syncFormDisabled = loadingCredentials || syncing;
 
   const locale = i18n.language.startsWith('zh') ? 'zh-CN' : 'fr-FR';
   const dailyGoal = isValidDailyGoal(settings.dailyGoal)
@@ -262,26 +300,40 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
 
   const handleSync = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!webdavAvailable || syncing) return;
+    if (!webdavAvailable || syncFormDisabled) return;
+
+    const password = webdavPassword || savedPassword;
+    if (!password) return;
 
     const config: WebDavConfig = {
       url: webdavUrl.trim(),
       username: webdavUsername.trim(),
-      password: webdavPassword,
+      password,
     };
 
     setSyncNotice(null);
     setSyncing(true);
 
     try {
-      saveWebDavSettings({ url: config.url, username: config.username });
-    } catch {
-      // Remembering the address is optional; the sync can still proceed.
-    }
-
-    try {
       const result = await syncWebDav(config);
       notifyStudyDataChanged();
+
+      try {
+        saveWebDavSettings({ url: config.url, username: config.username });
+      } catch {
+        // The secure store also keeps the address and username.
+      }
+
+      if (password !== savedPassword) {
+        try {
+          await saveWebDavCredentials(config);
+          setSavedCredentials(config);
+        } catch {
+          setSyncNotice({ tone: 'error', key: 'settings.sync.credentialsSaveError' });
+          return;
+        }
+      }
+      setWebdavPassword('');
       setSyncNotice({
         tone: 'success',
         key: 'settings.sync.success',
@@ -559,7 +611,7 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
                 aria-describedby="webdav-url-hint"
                 value={webdavUrl}
                 onChange={(event) => setWebdavUrl(event.target.value)}
-                disabled={syncing}
+                disabled={syncFormDisabled}
                 required
               />
             </div>
@@ -575,7 +627,7 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
                 autoComplete="username"
                 value={webdavUsername}
                 onChange={(event) => setWebdavUsername(event.target.value)}
-                disabled={syncing}
+                disabled={syncFormDisabled}
                 required
               />
             </div>
@@ -592,11 +644,12 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
                 className="data-sync__input"
                 type="password"
                 autoComplete="off"
+                placeholder={savedPassword ? t('settings.sync.passwordSaved') : undefined}
                 value={webdavPassword}
                 onChange={(event) => setWebdavPassword(event.target.value)}
                 aria-describedby="webdav-password-hint"
-                disabled={syncing}
-                required
+                disabled={syncFormDisabled}
+                required={!savedPassword}
               />
               <p
                 id="webdav-password-hint"
@@ -610,8 +663,8 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
               <button
                 type="submit"
                 className="data-button data-button--primary"
-                disabled={syncing}
-                aria-busy={syncing || undefined}
+                disabled={syncFormDisabled}
+                aria-busy={syncFormDisabled || undefined}
               >
                 {syncing ? t('settings.sync.busy') : t('settings.sync.button')}
               </button>

@@ -1,8 +1,9 @@
 const { createHash } = require('node:crypto');
 const { promises: fs } = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, Menu, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } = require('electron');
 const { requestWebDav } = require('./webdav.cjs');
+const { createWebDavCredentialsStore } = require('./webdav-credentials.cjs');
 
 const APP_URL = 'frp://desktop/';
 const APP_NAME = 'Lire en français';
@@ -76,6 +77,24 @@ function openInBrowser(rawUrl) {
   }
 }
 
+function assertTrustedFrame(event) {
+  const frame = event.senderFrame;
+  if (!frame || frame !== event.sender.mainFrame || !appUrl(frame.url)) {
+    throw new Error('Desktop request rejected.');
+  }
+}
+
+let webDavCredentials;
+
+function credentialsStore() {
+  webDavCredentials ??= createWebDavCredentialsStore({
+    safeStorage,
+    userDataPath: app.getPath('userData'),
+    sessionDataPath: app.getPath('sessionData'),
+  });
+  return webDavCredentials;
+}
+
 function createWindow() {
   const window = new BrowserWindow({
     width: 1200,
@@ -120,14 +139,23 @@ if (app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit());
 
   ipcMain.handle('french-reading-desktop:webdav-request', (event, options) => {
-    const frame = event.senderFrame;
-    if (!frame || frame !== event.sender.mainFrame || !appUrl(frame.url)) {
-      throw new Error('WebDAV request rejected.');
-    }
+    assertTrustedFrame(event);
     return requestWebDav(options);
   });
 
+  ipcMain.handle('french-reading-desktop:webdav-credentials-load', (event) => {
+    assertTrustedFrame(event);
+    return credentialsStore().load();
+  });
+
+  ipcMain.handle('french-reading-desktop:webdav-credentials-save', (event, credentials) => {
+    assertTrustedFrame(event);
+    return credentialsStore().save(credentials);
+  });
+
   app.whenReady().then(async () => {
+    // Start the OSCrypt key write timer before the user can save credentials.
+    credentialsStore().warm();
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
     Menu.setApplicationMenu(Menu.buildFromTemplate([

@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(AppChromePlugin.class);
         registerPlugin(WebDavPlugin.class);
+        registerPlugin(WebDavCredentialsPlugin.class);
 
         boolean systemDark =
             (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)

@@ -267,7 +267,10 @@ const fr = {
       username: "Nom d'utilisateur",
       password: 'Mot de passe',
       passwordHint:
-        "Le mot de passe sert uniquement à cette synchronisation et n'est pas enregistré.",
+        'Après une synchronisation réussie, le mot de passe est stocké sous forme chiffrée sur cet appareil. Saisissez ici le nouveau mot de passe pour le remplacer.',
+      passwordSaved: 'Mot de passe enregistré',
+      credentialsLoadError: 'Impossible de lire le mot de passe WebDAV enregistré. Saisissez-le à nouveau.',
+      credentialsSaveError: 'La synchronisation a réussi, mais le mot de passe n’a pas pu être enregistré. Vous devrez peut-être le ressaisir à la prochaine ouverture des paramètres.',
       button: 'Synchroniser',
       busy: 'Synchronisation…',
       success: 'Synchronisé à {{time}}.',

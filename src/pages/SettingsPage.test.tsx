@@ -13,6 +13,7 @@ import { i18n } from '../i18n';
 import * as backup from '../features/data/backup';
 import * as files from '../platform/files';
 import * as runtime from '../platform/runtime';
+import * as credentials from '../platform/webdavCredentials';
 import * as webdav from '../features/sync/webdav';
 import type { StudyBackup, StudyData } from '../features/data/backup';
 import type { VocabularyEntry } from '../types/progress';
@@ -41,6 +42,11 @@ vi.mock('../features/sync/webdav', () => ({
   syncWebDav: vi.fn(),
   loadWebDavSettings: vi.fn(),
   saveWebDavSettings: vi.fn(),
+}));
+
+vi.mock('../platform/webdavCredentials', () => ({
+  loadWebDavCredentials: vi.fn(),
+  saveWebDavCredentials: vi.fn(),
 }));
 
 vi.mock('../features/share/shareCard', () => ({
@@ -191,6 +197,8 @@ beforeEach(() => {
     url: '',
     username: '',
   });
+  vi.mocked(credentials.loadWebDavCredentials).mockResolvedValue(null);
+  vi.mocked(credentials.saveWebDavCredentials).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -235,6 +243,7 @@ describe('SettingsPage', () => {
       screen.queryByRole('button', { name: 'Synchroniser' }),
     ).not.toBeInTheDocument();
     expect(webdav.loadWebDavSettings).not.toHaveBeenCalled();
+    expect(credentials.loadWebDavCredentials).not.toHaveBeenCalled();
 
     expect(
       screen.queryByRole('region', { name: 'Votre activité' }),
@@ -550,7 +559,7 @@ describe('SettingsPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('syncs WebDAV in the native app, disabling the action while busy', async () => {
+  it('remembers the WebDAV password after a successful sync and reuses it after leaving settings', async () => {
     const user = userEvent.setup();
     vi.mocked(runtime.isNativeApp).mockReturnValue(true);
     vi.mocked(webdav.loadWebDavSettings).mockReturnValue({
@@ -564,7 +573,7 @@ describe('SettingsPage', () => {
           resolveSync = resolve;
         }),
     );
-    renderPage();
+    renderPageWithNavigation();
 
     const region = screen.getByRole('region', {
       name: 'Synchronisation WebDAV',
@@ -572,6 +581,7 @@ describe('SettingsPage', () => {
     const urlInput = within(region).getByLabelText(
       'Adresse du dossier parent WebDAV',
     );
+    await waitFor(() => expect(urlInput).toBeEnabled());
     expect(urlInput).toHaveValue('https://dav.example.com/study');
     expect(urlInput).toHaveAccessibleDescription(
       /crée automatiquement le sous-dossier french-reading/,
@@ -597,10 +607,7 @@ describe('SettingsPage', () => {
       username: 'alice',
       password: 'session-secret',
     });
-    expect(webdav.saveWebDavSettings).toHaveBeenCalledWith({
-      url: 'https://dav.example.com/study',
-      username: 'alice',
-    });
+    expect(credentials.saveWebDavCredentials).not.toHaveBeenCalled();
 
     await act(async () => {
       resolveSync({ syncedAt: '2026-11-12T10:30:00.000Z' });
@@ -608,6 +615,77 @@ describe('SettingsPage', () => {
 
     await waitFor(() => expect(syncButton).toBeEnabled());
     expect(screen.getByRole('status')).toHaveTextContent(/Synchronisé à/);
+    expect(webdav.saveWebDavSettings).toHaveBeenCalledExactlyOnceWith({
+      url: 'https://dav.example.com/study',
+      username: 'alice',
+    });
+    const saved = vi.mocked(credentials.saveWebDavCredentials).mock.calls[0][0];
+    expect(saved).toEqual({
+      url: 'https://dav.example.com/study',
+      username: 'alice',
+      password: 'session-secret',
+    });
+
+    vi.mocked(credentials.loadWebDavCredentials).mockResolvedValue(saved);
+    vi.mocked(webdav.syncWebDav).mockResolvedValue({ syncedAt: '2026-11-12T10:30:00.000Z' });
+    await user.click(screen.getByRole('button', { name: 'Leave settings' }));
+    await user.click(screen.getByRole('button', { name: 'Open settings' }));
+    const savedPasswordInput = await screen.findByPlaceholderText('Mot de passe enregistré');
+    expect(savedPasswordInput).toHaveValue('');
+    expect(savedPasswordInput).not.toBeRequired();
+    await user.click(screen.getByRole('button', { name: 'Synchroniser' }));
+    await waitFor(() => expect(webdav.syncWebDav).toHaveBeenCalledTimes(2));
+    expect(webdav.syncWebDav).toHaveBeenLastCalledWith(saved);
+    expect(credentials.saveWebDavCredentials).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a new password for a different WebDAV address and saves the replacement', async () => {
+    const user = userEvent.setup();
+    vi.mocked(runtime.isNativeApp).mockReturnValue(true);
+    vi.mocked(credentials.loadWebDavCredentials).mockResolvedValue({
+      url: 'https://dav.example.com/study',
+      username: 'alice',
+      password: 'saved-password',
+    });
+    vi.mocked(webdav.syncWebDav).mockResolvedValue({ syncedAt: '2026-11-12T10:30:00.000Z' });
+    renderPage();
+
+    const passwordInput = await screen.findByPlaceholderText('Mot de passe enregistré');
+    const urlInput = screen.getByLabelText('Adresse du dossier parent WebDAV');
+    const syncButton = screen.getByRole('button', { name: 'Synchroniser' });
+    await user.clear(urlInput);
+    await user.type(urlInput, 'https://new.example.com/dav');
+    expect(passwordInput).toBeRequired();
+    await user.click(syncButton);
+    expect(webdav.syncWebDav).not.toHaveBeenCalled();
+
+    await user.type(passwordInput, 'new-password');
+    await user.click(syncButton);
+    await waitFor(() => expect(credentials.saveWebDavCredentials).toHaveBeenCalledExactlyOnceWith({
+      url: 'https://new.example.com/dav',
+      username: 'alice',
+      password: 'new-password',
+    }));
+  });
+
+  it('keeps the typed password and reports a save failure after a successful sync', async () => {
+    const user = userEvent.setup();
+    vi.mocked(runtime.isNativeApp).mockReturnValue(true);
+    vi.mocked(webdav.loadWebDavSettings).mockReturnValue({
+      url: 'https://dav.example.com/study',
+      username: 'alice',
+    });
+    vi.mocked(webdav.syncWebDav).mockResolvedValue({ syncedAt: '2026-11-12T10:30:00.000Z' });
+    vi.mocked(credentials.saveWebDavCredentials).mockRejectedValue(new Error('Store unavailable'));
+    renderPage();
+
+    const passwordInput = screen.getByLabelText('Mot de passe');
+    await waitFor(() => expect(passwordInput).toBeEnabled());
+    await user.type(passwordInput, 'test-password');
+    await user.click(screen.getByRole('button', { name: 'Synchroniser' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/La synchronisation a réussi/);
+    expect(passwordInput).toHaveValue('test-password');
   });
 
   it('maps a WebDAV authentication failure to a clear message', async () => {
@@ -625,6 +703,7 @@ describe('SettingsPage', () => {
     const region = screen.getByRole('region', {
       name: 'Synchronisation WebDAV',
     });
+    await waitFor(() => expect(within(region).getByLabelText('Mot de passe')).toBeEnabled());
     await user.type(
       within(region).getByLabelText('Mot de passe'),
       'wrong-password',
@@ -636,6 +715,7 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Accès WebDAV refusé. Vérifiez vos identifiants et les droits sur le dossier.',
     );
+    expect(credentials.saveWebDavCredentials).not.toHaveBeenCalled();
     expect(
       within(region).getByRole('button', { name: 'Synchroniser' }),
     ).toBeEnabled();
