@@ -195,7 +195,9 @@ async function handleFixtureRequest(
       return;
     }
     if (!state.folderExists) {
-      response.writeHead(404);
+      // Real servers commonly deny a write into a missing collection with 403
+      // instead of 404/409, which is the production failure this fixture models.
+      response.writeHead(403);
       response.end();
       return;
     }
@@ -494,6 +496,13 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
 
       await sync(fixture);
 
+      expect(
+        fixture.requests.map((request) => `${request.method} ${request.path}`),
+      ).toEqual([
+        `GET ${CHILD_FILE_PATH}`,
+        `MKCOL ${CHILD_DIRECTORY_PATH}`,
+        `PUT ${CHILD_FILE_PATH}`,
+      ]);
       const firstPut = fixture.requests.find((item) => item.method === 'PUT');
       expect(firstPut).toBeDefined();
       expect(firstPut?.ifNoneMatch).toBe('*');
@@ -504,9 +513,6 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
         local.id,
       ]);
       expect(ids(readStudyData().readingSessions)).toEqual([local.id]);
-      expect(
-        fixture.requests.some((request) => request.method === 'MKCOL'),
-      ).toBe(false);
 
       await sync(fixture);
 
@@ -607,13 +613,11 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
         const firstSync = [...fixture.requests];
         expect(firstSync.map((request) => `${request.method} ${request.path}`)).toEqual([
           `GET ${CHILD_FILE_PATH}`,
-          `PUT ${CHILD_FILE_PATH}`,
           `MKCOL ${CHILD_DIRECTORY_PATH}`,
-          `GET ${CHILD_FILE_PATH}`,
           `PUT ${CHILD_FILE_PATH}`,
         ]);
-        expect(firstSync[1].ifNoneMatch).toBe('*');
-        expect(firstSync[4].ifNoneMatch).toBe('*');
+        expect(firstSync[1].body).toBeUndefined();
+        expect(firstSync[2].ifNoneMatch).toBe('*');
 
         const beforeSecondSync = fixture.requests.length;
         await sync(fixture);

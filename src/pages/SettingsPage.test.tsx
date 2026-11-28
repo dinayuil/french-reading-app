@@ -688,7 +688,12 @@ describe('SettingsPage', () => {
     expect(passwordInput).toHaveValue('test-password');
   });
 
-  it('maps a WebDAV authentication failure to a clear message', async () => {
+  it.each([
+    ['auth', 'Authentification WebDAV refusée'],
+    ['readForbidden', 'refuse la lecture de la sauvegarde'],
+    ['directoryForbidden', 'refuse la création du sous-dossier french-reading'],
+    ['writeForbidden', 'refuse l’écriture de la sauvegarde'],
+  ])('shows a WebDAV message for %s', async (code, message) => {
     const user = userEvent.setup();
     vi.mocked(runtime.isNativeApp).mockReturnValue(true);
     vi.mocked(webdav.loadWebDavSettings).mockReturnValue({
@@ -696,7 +701,7 @@ describe('SettingsPage', () => {
       username: 'alice',
     });
     vi.mocked(webdav.syncWebDav).mockRejectedValue(
-      Object.assign(new Error('Unauthorized'), { code: 'auth' }),
+      Object.assign(new Error('WebDAV request failed'), { code }),
     );
     renderPage();
 
@@ -712,9 +717,7 @@ describe('SettingsPage', () => {
       within(region).getByRole('button', { name: 'Synchroniser' }),
     );
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Accès WebDAV refusé. Vérifiez vos identifiants et les droits sur le dossier.',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(credentials.saveWebDavCredentials).not.toHaveBeenCalled();
     expect(
       within(region).getByRole('button', { name: 'Synchroniser' }),

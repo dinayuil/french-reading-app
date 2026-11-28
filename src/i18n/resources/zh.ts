@@ -270,7 +270,10 @@ const zh = {
       errors: {
         nativeOnly: '同步可在 Android 和 Windows 安装版中使用。',
         invalidUrl: '请填写有效的 HTTP 或 HTTPS WebDAV 文件夹地址，地址中不要包含登录凭据、查询参数或片段。',
-        auth: 'WebDAV 拒绝访问。请检查用户名、密码和文件夹权限。',
+        auth: 'WebDAV 登录失败。请检查用户名和密码。',
+        readForbidden: 'WebDAV 拒绝读取学习备份。请检查 french-reading 文件夹的读取权限。',
+        directoryForbidden: 'WebDAV 拒绝创建 french-reading 子文件夹。请检查父文件夹的创建权限。',
+        writeForbidden: 'WebDAV 拒绝写入学习备份。请检查 french-reading 文件夹的写入权限。',
         network: '无法连接服务器，请检查地址和网络。',
         invalidRemote: '远端进度文件无法读取，同步已停止。',
         unsupportedServer: '该 WebDAV 服务无法可靠地同步，请换一个文件夹。',

@@ -19,6 +19,9 @@ export type WebDavErrorCode =
   | 'nativeOnly'
   | 'invalidUrl'
   | 'auth'
+  | 'readForbidden'
+  | 'directoryForbidden'
+  | 'writeForbidden'
   | 'network'
   | 'invalidRemote'
   | 'unsupportedServer'
@@ -30,6 +33,9 @@ const ERROR_MESSAGES: Record<WebDavErrorCode, string> = {
   nativeOnly: 'WebDAV sync is only available in the native app.',
   invalidUrl: 'The WebDAV URL must be an HTTP or HTTPS directory without credentials, a query or a fragment.',
   auth: 'WebDAV authentication failed.',
+  readForbidden: 'The WebDAV server refused to read the backup file.',
+  directoryForbidden: 'The WebDAV server refused to create the sync folder.',
+  writeForbidden: 'The WebDAV server refused to write the backup file.',
   network: 'The WebDAV server could not be reached.',
   invalidRemote: 'The remote WebDAV backup is not a valid study backup.',
   unsupportedServer: 'The WebDAV server does not support safe conditional updates.',
@@ -165,9 +171,8 @@ async function readRemote(
   });
 
   if (response.status === 404) return null;
-  if (response.status === 401 || response.status === 403) {
-    throw new WebDavError('auth');
-  }
+  if (response.status === 401) throw new WebDavError('auth');
+  if (response.status === 403) throw new WebDavError('readForbidden');
   if (response.status === 405 || response.status === 501) {
     throw new WebDavError('unsupportedServer');
   }
@@ -234,30 +239,30 @@ async function putRemote(
 
 /**
  * Create the app-owned child directory with a bodyless MKCOL. A successful
- * response, or 405 for a directory that already exists, means the caller
- * should re-enter the read/conditional-write loop.
+ * response, or 405 for a directory that already exists, clears the way for the
+ * conditional create PUT. A 403 or 501 is deferred: some servers deny MKCOL or
+ * lack it entirely while the directory already exists and is writable, so the
+ * following create PUT decides whether the sync can proceed. The returned error
+ * is surfaced when that PUT proves the directory is unusable.
  */
 async function createDirectory(
   directoryUrl: string,
   authorization: string,
   deps: WebDavDeps,
-): Promise<void> {
+): Promise<WebDavError | null> {
   const response = await send(deps, {
     url: directoryUrl,
     method: 'MKCOL',
     headers: { Authorization: authorization },
   });
 
-  if (isSuccess(response.status) || response.status === 405) return;
-  if (response.status === 401 || response.status === 403) {
-    throw new WebDavError('auth');
-  }
+  if (isSuccess(response.status) || response.status === 405) return null;
+  if (response.status === 401) throw new WebDavError('auth');
+  if (response.status === 403) return new WebDavError('directoryForbidden');
   if (response.status === 404 || response.status === 409) {
     throw new WebDavError('remoteMissingDirectory');
   }
-  if (response.status === 501) {
-    throw new WebDavError('unsupportedServer');
-  }
+  if (response.status === 501) return new WebDavError('unsupportedServer');
   throw new WebDavError('network');
 }
 
@@ -280,6 +285,7 @@ export async function syncWebDavWithDeps(
   };
   let conflictRetries = 0;
   let directoryAttempted = false;
+  let deferredDirectoryError: WebDavError | null = null;
 
   for (;;) {
     const remote = await readRemote(urls.fileUrl, getHeaders, deps);
@@ -300,7 +306,8 @@ export async function syncWebDavWithDeps(
         applyLocalBackup(deps, merged);
         return { syncedAt: new Date().toISOString() };
       }
-      if (status === 401 || status === 403) throw new WebDavError('auth');
+      if (status === 401) throw new WebDavError('auth');
+      if (status === 403) throw new WebDavError('writeForbidden');
       if (status === 405 || status === 501) {
         throw new WebDavError('unsupportedServer');
       }
@@ -315,6 +322,14 @@ export async function syncWebDavWithDeps(
     }
 
     const local = createLocalBackup(deps);
+    if (!directoryAttempted) {
+      directoryAttempted = true;
+      deferredDirectoryError = await createDirectory(
+        urls.directoryUrl,
+        authorization,
+        deps,
+      );
+    }
     const status = await putRemote(
       urls.fileUrl,
       serializeBackup(local),
@@ -329,20 +344,27 @@ export async function syncWebDavWithDeps(
       applyLocalBackup(deps, local);
       return { syncedAt: new Date().toISOString() };
     }
-    if (status === 401 || status === 403) throw new WebDavError('auth');
+    if (status === 401) throw new WebDavError('auth');
+    if (status === 403) {
+      if (deferredDirectoryError?.code === 'directoryForbidden') {
+        throw deferredDirectoryError;
+      }
+      throw new WebDavError('writeForbidden');
+    }
     if (status === 405 || status === 501) {
       throw new WebDavError('unsupportedServer');
     }
-    if (status === 404 || status === 409 || status === 412) {
-      if (status !== 412 && !directoryAttempted) {
-        directoryAttempted = true;
-        await createDirectory(urls.directoryUrl, authorization, deps);
-        continue;
-      }
+    if (status === 404 || status === 409) {
+      if (deferredDirectoryError) throw deferredDirectoryError;
       if (conflictRetries >= MAX_CONFLICT_RETRIES) {
-        throw new WebDavError(
-          status === 412 ? 'conflict' : 'remoteMissingDirectory',
-        );
+        throw new WebDavError('remoteMissingDirectory');
+      }
+      conflictRetries += 1;
+      continue;
+    }
+    if (status === 412) {
+      if (conflictRetries >= MAX_CONFLICT_RETRIES) {
+        throw new WebDavError('conflict');
       }
       conflictRetries += 1;
       continue;

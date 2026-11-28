@@ -279,7 +279,10 @@ const fr = {
           "La synchronisation est disponible dans les applications Android et Windows.",
         invalidUrl:
           "Saisissez l'adresse HTTP ou HTTPS d'un dossier WebDAV, sans identifiants, paramètres ni fragment.",
-        auth: 'Accès WebDAV refusé. Vérifiez vos identifiants et les droits sur le dossier.',
+        auth: 'Authentification WebDAV refusée. Vérifiez votre nom d’utilisateur et votre mot de passe.',
+        readForbidden: 'Le serveur WebDAV refuse la lecture de la sauvegarde. Vérifiez les droits de lecture du dossier french-reading.',
+        directoryForbidden: 'Le serveur WebDAV refuse la création du sous-dossier french-reading. Vérifiez les droits sur le dossier parent.',
+        writeForbidden: 'Le serveur WebDAV refuse l’écriture de la sauvegarde. Vérifiez les droits d’écriture du dossier french-reading.',
         network:
           "Connexion au serveur impossible. Vérifiez l'adresse et le réseau.",
         invalidRemote:
