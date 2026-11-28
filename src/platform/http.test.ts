@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   isNativeApp: vi.fn(),
   request: vi.fn(),
+  createDirectory: vi.fn(),
 }));
 
 vi.mock('./runtime', () => ({
@@ -11,6 +12,7 @@ vi.mock('./runtime', () => ({
 
 vi.mock('@capacitor/core', () => ({
   CapacitorHttp: { request: mocks.request },
+  registerPlugin: () => ({ createDirectory: mocks.createDirectory }),
 }));
 
 import { nativeHttpRequest, supportsWebDav } from './http';
@@ -19,6 +21,7 @@ describe('nativeHttpRequest', () => {
   beforeEach(() => {
     mocks.isNativeApp.mockReset();
     mocks.request.mockReset();
+    mocks.createDirectory.mockReset();
   });
 
   afterEach(() => {
@@ -124,6 +127,26 @@ describe('nativeHttpRequest', () => {
     };
     expect(request.method).toBe('PUT');
     expect(request.data).toBe(body);
+  });
+
+  it('creates directories through the Android WebDAV plugin', async () => {
+    mocks.isNativeApp.mockReturnValue(true);
+    mocks.createDirectory.mockResolvedValue({ status: 201 });
+
+    const url = 'https://example.test/french-reading/';
+    const authorization = 'Basic abc=';
+    await expect(
+      nativeHttpRequest({
+        url,
+        method: 'MKCOL',
+        headers: { Authorization: authorization },
+      }),
+    ).resolves.toEqual({ status: 201, headers: {}, data: '' });
+    expect(mocks.createDirectory).toHaveBeenCalledExactlyOnceWith({
+      url,
+      authorization,
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 
   it('passes string responses through unchanged', async () => {

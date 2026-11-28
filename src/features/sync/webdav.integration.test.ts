@@ -30,10 +30,13 @@ const T1 = '2026-11-10T09:00:00.000Z';
 const T2 = '2026-11-11T09:00:00.000Z';
 const T3 = '2026-11-12T09:00:00.000Z';
 const FIXTURE_ORIGIN = 'https://fixture.invalid';
-const FIXTURE_PATH = '/directory/french-reading-progress.json';
+const PARENT_PATH = '/directory';
+const CHILD_DIRECTORY_PATH = `${PARENT_PATH}/french-reading/`;
+const CHILD_FILE_PATH = `${CHILD_DIRECTORY_PATH}french-reading-progress.json`;
+const LEGACY_FILE_PATH = `${PARENT_PATH}/french-reading-progress.json`;
 
 const CONFIG: WebDavConfig = {
-  url: `${FIXTURE_ORIGIN}/directory`,
+  url: `${FIXTURE_ORIGIN}${PARENT_PATH}`,
   username: 'fixture-reader',
   password: 'fixture-session-password',
 };
@@ -60,21 +63,24 @@ interface RecordedRequest {
 }
 
 interface FixtureState {
+  folderExists: boolean;
   remote: StudyBackup | null;
   etag: string | null;
   etagVersion: number;
+  legacy: StudyBackup | null;
   injected: boolean;
   requests: RecordedRequest[];
 }
 
 interface FixtureOptions {
   initialRemote?: StudyBackup | null;
+  initialLegacy?: StudyBackup | null;
+  folderExists?: boolean;
   injectOnFirstConditionalPut?: StudyBackup;
   objectResponses?: boolean;
 }
 
 interface TestWebDavFixture {
-  origin: string;
   port: number;
   requests: RecordedRequest[];
   objectResponses: boolean;
@@ -172,20 +178,40 @@ async function handleFixtureRequest(
   });
 
   if (method === 'GET') {
-    if (state.remote === null) {
-      response.writeHead(404);
-      response.end();
+    if (path === CHILD_FILE_PATH && state.folderExists && state.remote !== null) {
+      response.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        ETag: state.etag as string,
+      });
+      response.end(JSON.stringify(state.remote));
       return;
     }
-    response.writeHead(200, {
-      'Content-Type': 'application/json; charset=utf-8',
-      ETag: state.etag as string,
-    });
-    response.end(JSON.stringify(state.remote));
+    if (path === LEGACY_FILE_PATH && state.legacy !== null) {
+      // No ETag: the migration-only legacy read is never conditionally written.
+      response.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+      });
+      response.end(JSON.stringify(state.legacy));
+      return;
+    }
+    response.writeHead(404);
+    response.end();
     return;
   }
 
   if (method === 'PUT') {
+    // The legacy file is read-only for this app; any write is a fixture error.
+    if (path !== CHILD_FILE_PATH) {
+      response.writeHead(405);
+      response.end();
+      return;
+    }
+    if (!state.folderExists) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+
     const ifMatch = requestHeader(request, 'if-match');
     const ifNoneMatch = requestHeader(request, 'if-none-match');
 
@@ -243,6 +269,23 @@ async function handleFixtureRequest(
     return;
   }
 
+  if (method === 'MKCOL') {
+    if (path !== CHILD_DIRECTORY_PATH) {
+      response.writeHead(405);
+      response.end();
+      return;
+    }
+    if (state.folderExists) {
+      response.writeHead(405);
+      response.end();
+      return;
+    }
+    state.folderExists = true;
+    response.writeHead(201);
+    response.end();
+    return;
+  }
+
   response.writeHead(405);
   response.end();
 }
@@ -259,9 +302,11 @@ async function withTestServer(
   run: (fixture: TestWebDavFixture) => Promise<void>,
 ): Promise<void> {
   const state: FixtureState = {
+    folderExists: options.folderExists ?? true,
     remote: options.initialRemote ?? null,
     etag: options.initialRemote ? '"fixture-1"' : null,
     etagVersion: options.initialRemote ? 1 : 0,
+    legacy: options.initialLegacy ?? null,
     injected: false,
     requests: [],
   };
@@ -284,7 +329,6 @@ async function withTestServer(
 
   const address = server.address() as AddressInfo;
   const fixture: TestWebDavFixture = {
-    origin: `http://127.0.0.1:${address.port}`,
     port: address.port,
     requests: state.requests,
     objectResponses: options.objectResponses ?? false,
@@ -304,12 +348,13 @@ function requestLocal(
   fixture: TestWebDavFixture,
   request: NativeHttpRequest,
 ): Promise<NativeHttpResponse> {
+  const target = new URL(request.url);
   return new Promise((resolve, reject) => {
     const localRequest = httpRequest(
       {
         hostname: '127.0.0.1',
         port: fixture.port,
-        path: FIXTURE_PATH,
+        path: target.pathname,
         method: request.method,
         headers: request.headers,
         agent: false,
@@ -338,13 +383,18 @@ function requestLocal(
 }
 
 function realDeps(fixture: TestWebDavFixture): WebDavDeps {
+  const allowedPaths = new Set([
+    CHILD_DIRECTORY_PATH,
+    CHILD_FILE_PATH,
+    LEGACY_FILE_PATH,
+  ]);
   return {
     isNativeApp: () => true,
     nativeHttpRequest: async (request) => {
       const target = new URL(request.url);
       if (
         target.origin !== FIXTURE_ORIGIN ||
-        target.pathname !== FIXTURE_PATH
+        !allowedPaths.has(target.pathname)
       ) {
         throw new Error('Integration test blocked a non-fixture WebDAV request.');
       }
@@ -439,7 +489,7 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
       const puts = fixture.requests.filter((item) => item.method === 'PUT');
       expect(puts).toHaveLength(2);
       for (const request of fixture.requests) {
-        expect(request.path).toBe(FIXTURE_PATH);
+        expect(request.path).toBe(CHILD_FILE_PATH);
         expect(request.authorizationMatches).toBe(true);
       }
       for (const put of puts) {
@@ -450,7 +500,7 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
     });
   });
 
-  it('creates a missing remote file with If-None-Match * and then uses ETags', async () => {
+  it('creates the missing child file in a precreated folder with If-None-Match * and then uses ETags', async () => {
     await withTestServer({ initialRemote: null }, async (fixture) => {
       const local = readingSession(
         'reading-only-local',
@@ -467,11 +517,14 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
       expect(firstPut?.ifNoneMatch).toBe('*');
       expect(firstPut?.ifMatch).toBeUndefined();
       expect(firstPut?.authorizationMatches).toBe(true);
-      expect(firstPut?.path).toBe(FIXTURE_PATH);
+      expect(firstPut?.path).toBe(CHILD_FILE_PATH);
       expect(ids(fixture.remote?.data.readingSessions ?? [])).toEqual([
         local.id,
       ]);
       expect(ids(readStudyData().readingSessions)).toEqual([local.id]);
+      expect(
+        fixture.requests.some((request) => request.method === 'MKCOL'),
+      ).toBe(false);
 
       await sync(fixture);
 
@@ -479,6 +532,7 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
       expect(puts).toHaveLength(2);
       expect(puts[1].ifNoneMatch).toBeUndefined();
       expect(puts[1].ifMatch).toBeTruthy();
+      expect(puts[1].path).toBe(CHILD_FILE_PATH);
       expect(ids(fixture.remote?.data.readingSessions ?? [])).toEqual([
         local.id,
       ]);
@@ -543,9 +597,68 @@ describe('WebDAV sync with real backup storage and a local WebDAV fixture', () =
         expect(ids(secondPayload.data.readingSessions)).toEqual(expected);
 
         for (const request of fixture.requests) {
-          expect(request.path).toBe(FIXTURE_PATH);
+          expect(request.path).toBe(CHILD_FILE_PATH);
           expect(request.authorizationMatches).toBe(true);
         }
+      },
+    );
+  });
+
+  it('creates the child folder, migrates a legacy backup, then syncs without legacy or MKCOL again', async () => {
+    const legacySession = readingSession(
+      'reading-legacy',
+      'article-legacy',
+      T1,
+      900,
+    );
+    const legacyBackup = makeBackup([legacySession]);
+    const local = readingSession('reading-local', 'article-local', T2, 1_100);
+
+    await withTestServer(
+      {
+        initialLegacy: legacyBackup,
+        folderExists: false,
+      },
+      async (fixture) => {
+        saveReadingSession(local);
+
+        await sync(fixture);
+
+        const expected = [legacySession.id, local.id].sort();
+        expect(ids(fixture.remote?.data.readingSessions ?? [])).toEqual(
+          expected,
+        );
+        expect(ids(readStudyData().readingSessions)).toEqual(expected);
+
+        const firstSync = [...fixture.requests];
+        expect(firstSync.map((request) => `${request.method} ${request.path}`)).toEqual([
+          `GET ${CHILD_FILE_PATH}`,
+          `GET ${LEGACY_FILE_PATH}`,
+          `PUT ${CHILD_FILE_PATH}`,
+          `MKCOL ${CHILD_DIRECTORY_PATH}`,
+          `GET ${CHILD_FILE_PATH}`,
+          `GET ${LEGACY_FILE_PATH}`,
+          `PUT ${CHILD_FILE_PATH}`,
+        ]);
+        expect(firstSync[2].ifNoneMatch).toBe('*');
+        expect(firstSync[6].ifNoneMatch).toBe('*');
+
+        const beforeSecondSync = fixture.requests.length;
+        await sync(fixture);
+
+        const secondSync = fixture.requests.slice(beforeSecondSync);
+        expect(secondSync.map((request) => `${request.method} ${request.path}`)).toEqual([
+          `GET ${CHILD_FILE_PATH}`,
+          `PUT ${CHILD_FILE_PATH}`,
+        ]);
+        expect(secondSync[1].ifMatch).toBeTruthy();
+        expect(secondSync[1].ifNoneMatch).toBeUndefined();
+        expect(
+          fixture.requests.every((request) => request.authorizationMatches),
+        ).toBe(true);
+        expect(ids(fixture.remote?.data.readingSessions ?? [])).toEqual(
+          expected,
+        );
       },
     );
   });

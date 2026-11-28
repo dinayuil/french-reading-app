@@ -261,9 +261,9 @@ const fr = {
     },
     sync: {
       title: 'Synchronisation WebDAV',
-      body: 'Indiquez un dossier WebDAV HTTP ou HTTPS existant. Avec HTTP, vos identifiants et votre sauvegarde transitent sans chiffrement.',
-      url: 'Adresse du dossier WebDAV',
-      urlPlaceholder: 'https://exemple.fr/dav/lectures',
+      body: "Indiquez l’adresse HTTP ou HTTPS d’un dossier WebDAV existant. Lors de la synchronisation, l’application crée automatiquement le sous-dossier french-reading pour y enregistrer votre sauvegarde. Avec HTTP, vos identifiants et votre sauvegarde transitent sans chiffrement.",
+      url: 'Adresse du dossier parent WebDAV',
+      urlPlaceholder: 'https://exemple.fr/dav/',
       username: "Nom d'utilisateur",
       password: 'Mot de passe',
       passwordHint:
@@ -276,7 +276,7 @@ const fr = {
           "La synchronisation est disponible dans les applications Android et Windows.",
         invalidUrl:
           "Saisissez l'adresse HTTP ou HTTPS d'un dossier WebDAV, sans identifiants, paramètres ni fragment.",
-        auth: "Nom d'utilisateur ou mot de passe refusé.",
+        auth: 'Accès WebDAV refusé. Vérifiez vos identifiants et les droits sur le dossier.',
         network:
           "Connexion au serveur impossible. Vérifiez l'adresse et le réseau.",
         invalidRemote:
@@ -286,7 +286,7 @@ const fr = {
         conflict:
           'Le fichier distant a changé pendant la synchronisation. Réessayez.',
         remoteMissingDirectory:
-          "Le dossier WebDAV n'existe pas. Vérifiez l'adresse.",
+          "Le dossier de synchronisation WebDAV est introuvable. Vérifiez l’adresse du dossier parent et les droits de création de sous-dossiers.",
         storage:
           "Les données locales n'ont pas pu être enregistrées. Vérifiez l'espace disponible.",
         generic: 'La synchronisation a échoué. Réessayez.',

@@ -229,7 +229,7 @@ describe('SettingsPage', () => {
       screen.queryByRole('heading', { name: 'Synchronisation WebDAV' }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByLabelText('Adresse du dossier WebDAV'),
+      screen.queryByLabelText('Adresse du dossier parent WebDAV'),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Synchroniser' }),
@@ -569,9 +569,13 @@ describe('SettingsPage', () => {
     const region = screen.getByRole('region', {
       name: 'Synchronisation WebDAV',
     });
-    expect(
-      within(region).getByLabelText('Adresse du dossier WebDAV'),
-    ).toHaveValue('https://dav.example.com/study');
+    const urlInput = within(region).getByLabelText(
+      'Adresse du dossier parent WebDAV',
+    );
+    expect(urlInput).toHaveValue('https://dav.example.com/study');
+    expect(urlInput).toHaveAccessibleDescription(
+      /crée automatiquement le sous-dossier french-reading/,
+    );
     expect(within(region).getByLabelText("Nom d'utilisateur")).toHaveValue(
       'alice',
     );
@@ -630,7 +634,7 @@ describe('SettingsPage', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Nom d'utilisateur ou mot de passe refusé.",
+      'Accès WebDAV refusé. Vérifiez vos identifiants et les droits sur le dossier.',
     );
     expect(
       within(region).getByRole('button', { name: 'Synchroniser' }),

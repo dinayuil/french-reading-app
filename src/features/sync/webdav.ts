@@ -57,6 +57,7 @@ export interface WebDavDeps {
   applyBackup: (backup: StudyBackup, mode: 'merge' | 'replace') => void;
 }
 
+export const WEBDAV_DIRECTORY_NAME = 'french-reading';
 export const WEBDAV_FILE_NAME = 'french-reading-progress.json';
 
 const WEBDAV_SETTINGS_KEY = 'webdav-settings';
@@ -69,7 +70,14 @@ interface RemoteBackup {
   etag: string;
 }
 
-function buildFileUrl(rawUrl: string): string {
+interface WebDavUrls {
+  /** App-owned child directory; always slash-terminated for MKCOL. */
+  directoryUrl: string;
+  fileUrl: string;
+  legacyFileUrl: string;
+}
+
+function buildWebDavUrls(rawUrl: string): WebDavUrls {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -87,9 +95,19 @@ function buildFileUrl(rawUrl: string): string {
     throw new WebDavError('invalidUrl');
   }
 
-  const directory = url.pathname.replace(/\/+$/, '');
-  url.pathname = `${directory}/${WEBDAV_FILE_NAME}`;
-  return url.toString();
+  const parentPath = url.pathname.replace(/\/+$/, '');
+  const directoryPath = `${parentPath}/${WEBDAV_DIRECTORY_NAME}`;
+  const withPath = (pathname: string): string => {
+    const target = new URL(url.toString());
+    target.pathname = pathname;
+    return target.toString();
+  };
+
+  return {
+    directoryUrl: withPath(`${directoryPath}/`),
+    fileUrl: withPath(`${directoryPath}/${WEBDAV_FILE_NAME}`),
+    legacyFileUrl: withPath(`${parentPath}/${WEBDAV_FILE_NAME}`),
+  };
 }
 
 function basicAuthorization(username: string, password: string): string {
@@ -143,11 +161,17 @@ async function send(
   }
 }
 
-async function readRemote(
+interface RemoteDocument {
+  backup: StudyBackup;
+  headers: Record<string, string> | undefined;
+}
+
+/** Common GET validation and parsing; no ETag requirement. */
+async function readRemoteDocument(
   fileUrl: string,
   headers: Record<string, string>,
   deps: WebDavDeps,
-): Promise<RemoteBackup | null> {
+): Promise<RemoteDocument | null> {
   const response = await send(deps, {
     url: fileUrl,
     method: 'GET',
@@ -163,14 +187,38 @@ async function readRemote(
   }
   if (response.status !== 200) throw new WebDavError('network');
 
-  const etag = requireStrongETag(response.headers);
-  let backup: StudyBackup;
   try {
-    backup = deps.parseBackup(response.data);
+    return {
+      backup: deps.parseBackup(response.data),
+      headers: response.headers,
+    };
   } catch {
     throw new WebDavError('invalidRemote');
   }
-  return { backup, etag };
+}
+
+/** Read the active backup, which is always followed by a conditional write. */
+async function readRemote(
+  fileUrl: string,
+  headers: Record<string, string>,
+  deps: WebDavDeps,
+): Promise<RemoteBackup | null> {
+  const document = await readRemoteDocument(fileUrl, headers, deps);
+  if (!document) return null;
+  return {
+    backup: document.backup,
+    etag: requireStrongETag(document.headers),
+  };
+}
+
+/** Read the migration-only legacy backup; it is never conditionally written. */
+async function readLegacyBackup(
+  legacyFileUrl: string,
+  headers: Record<string, string>,
+  deps: WebDavDeps,
+): Promise<StudyBackup | null> {
+  const document = await readRemoteDocument(legacyFileUrl, headers, deps);
+  return document ? document.backup : null;
 }
 
 function createLocalBackup(deps: WebDavDeps): StudyBackup {
@@ -225,6 +273,50 @@ async function putRemote(
 }
 
 /**
+ * Create the app-owned child directory with a bodyless MKCOL. A successful
+ * response, or 405 for a directory that already exists, means the caller
+ * should re-enter the read/conditional-write loop.
+ */
+async function createDirectory(
+  directoryUrl: string,
+  authorization: string,
+  deps: WebDavDeps,
+): Promise<void> {
+  const response = await send(deps, {
+    url: directoryUrl,
+    method: 'MKCOL',
+    headers: { Authorization: authorization },
+  });
+
+  if (isSuccess(response.status) || response.status === 405) return;
+  if (response.status === 401 || response.status === 403) {
+    throw new WebDavError('auth');
+  }
+  if (response.status === 404 || response.status === 409) {
+    throw new WebDavError('remoteMissingDirectory');
+  }
+  if (response.status === 501) {
+    throw new WebDavError('unsupportedServer');
+  }
+  throw new WebDavError('network');
+}
+
+/**
+ * Build the payload for a first write to the child directory. The legacy file
+ * under the configured parent is only read while the child backup is absent;
+ * it is never written or deleted, so it stays available for rollback.
+ */
+async function prepareCreateBackup(
+  legacyFileUrl: string,
+  getHeaders: Record<string, string>,
+  deps: WebDavDeps,
+): Promise<StudyBackup> {
+  const legacy = await readLegacyBackup(legacyFileUrl, getHeaders, deps);
+  if (legacy) return mergeLocalBackup(deps, legacy);
+  return createLocalBackup(deps);
+}
+
+/**
  * Protocol core with injectable platform/storage ports. `syncWebDav` below wires
  * the real Task 1/2 implementations; this export exists so the WebDAV protocol
  * can be tested without the native runtime or real learner data.
@@ -235,21 +327,22 @@ export async function syncWebDavWithDeps(
 ): Promise<{ syncedAt: string }> {
   if (!deps.isNativeApp()) throw new WebDavError('nativeOnly');
 
-  const fileUrl = buildFileUrl(config.url);
+  const urls = buildWebDavUrls(config.url);
   const authorization = basicAuthorization(config.username, config.password);
   const getHeaders = {
     Authorization: authorization,
     Accept: 'application/json',
   };
   let conflictRetries = 0;
+  let directoryAttempted = false;
 
   for (;;) {
-    const remote = await readRemote(fileUrl, getHeaders, deps);
+    const remote = await readRemote(urls.fileUrl, getHeaders, deps);
 
     if (remote) {
       const merged = mergeLocalBackup(deps, remote.backup);
       const status = await putRemote(
-        fileUrl,
+        urls.fileUrl,
         serializeBackup(merged),
         {
           Authorization: authorization,
@@ -276,9 +369,13 @@ export async function syncWebDavWithDeps(
       throw new WebDavError('network');
     }
 
-    const local = createLocalBackup(deps);
+    const local = await prepareCreateBackup(
+      urls.legacyFileUrl,
+      getHeaders,
+      deps,
+    );
     const status = await putRemote(
-      fileUrl,
+      urls.fileUrl,
       serializeBackup(local),
       {
         Authorization: authorization,
@@ -296,11 +393,15 @@ export async function syncWebDavWithDeps(
       throw new WebDavError('unsupportedServer');
     }
     if (status === 404 || status === 409 || status === 412) {
+      if (status !== 412 && !directoryAttempted) {
+        directoryAttempted = true;
+        await createDirectory(urls.directoryUrl, authorization, deps);
+        continue;
+      }
       if (conflictRetries >= MAX_CONFLICT_RETRIES) {
-        if (status === 404 || status === 409) {
-          throw new WebDavError('remoteMissingDirectory');
-        }
-        throw new WebDavError('conflict');
+        throw new WebDavError(
+          status === 412 ? 'conflict' : 'remoteMissingDirectory',
+        );
       }
       conflictRetries += 1;
       continue;

@@ -14,6 +14,11 @@ const CONFIG: WebDavConfig = {
   password: 'top-secret-password',
 };
 
+const DIRECTORY_URL = 'https://dav.example.com/books/french-reading/';
+const FILE_URL = `${DIRECTORY_URL}french-reading-progress.json`;
+const LEGACY_FILE_URL =
+  'https://dav.example.com/books/french-reading-progress.json';
+
 function backup(marker: string): StudyBackup {
   return { marker } as unknown as StudyBackup;
 }
@@ -92,6 +97,13 @@ function requests(harness: ReturnType<typeof createHarness>): NativeHttpRequest[
   return harness.request.mock.calls.map(([request]) => request);
 }
 
+function requestsTo(
+  harness: ReturnType<typeof createHarness>,
+  url: string,
+): NativeHttpRequest[] {
+  return requests(harness).filter((request) => request.url === url);
+}
+
 async function errorOf(promise: Promise<unknown>): Promise<WebDavError> {
   try {
     await promise;
@@ -143,48 +155,56 @@ describe('syncWebDavWithDeps', () => {
     expect(harness.request).not.toHaveBeenCalled();
   });
 
-  it.each(['http', 'https'])('creates the fixed file over %s with UTF-8 Basic auth', async (scheme) => {
-    const local = backup('local');
+  it.each(['http', 'https'])(
+    'creates the fixed file inside the app-owned child directory over %s with UTF-8 Basic auth',
+    async (scheme) => {
+      const local = backup('local');
+      const harness = createHarness({
+        createBackup: () => local,
+        request: sequence(response(404), response(404), response(201)),
+      });
+      const config: WebDavConfig = {
+        url: `${scheme}://dav.example.com/books/`,
+        username: 'üser',
+        password: 'pässwörd',
+      };
+
+      const result = await syncWebDavWithDeps(config, harness.deps);
+
+      expect(result.syncedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      const sent = requests(harness);
+      expect(sent.map((request) => `${request.method} ${request.url}`)).toEqual([
+        `GET ${scheme}://dav.example.com/books/french-reading/french-reading-progress.json`,
+        `GET ${scheme}://dav.example.com/books/french-reading-progress.json`,
+        `PUT ${scheme}://dav.example.com/books/french-reading/french-reading-progress.json`,
+      ]);
+      for (const request of sent) {
+        expect(request.headers.Authorization).toBe(
+          basicAuthValue('üser:pässwörd'),
+        );
+      }
+      const putRequest = sent[2];
+      expect(putRequest.headers['Content-Type']).toContain('application/json');
+      expect(putRequest.headers['If-None-Match']).toBe('*');
+      expect(putRequest.headers['If-Match']).toBeUndefined();
+      expect(JSON.parse(putRequest.data as string)).toEqual(local);
+      expect(harness.parseBackup).not.toHaveBeenCalled();
+      expect(harness.applyBackup).toHaveBeenCalledWith(local, 'merge');
+    },
+  );
+
+  it('appends the app-owned directory and file name without doubling the path separator', async () => {
     const harness = createHarness({
-      createBackup: () => local,
-      request: sequence(response(404), response(201)),
-    });
-    const config: WebDavConfig = {
-      url: `${scheme}://dav.example.com/books/`,
-      username: 'üser',
-      password: 'pässwörd',
-    };
-
-    const result = await syncWebDavWithDeps(config, harness.deps);
-
-    expect(result.syncedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    const [getRequest, putRequest] = requests(harness);
-    expect(getRequest).toMatchObject({
-      url: `${scheme}://dav.example.com/books/french-reading-progress.json`,
-      method: 'GET',
-    });
-    expect(getRequest.headers.Authorization).toBe(basicAuthValue('üser:pässwörd'));
-    expect(putRequest).toMatchObject({
-      url: `${scheme}://dav.example.com/books/french-reading-progress.json`,
-      method: 'PUT',
-    });
-    expect(putRequest.headers.Authorization).toBe(basicAuthValue('üser:pässwörd'));
-    expect(putRequest.headers['Content-Type']).toContain('application/json');
-    expect(putRequest.headers['If-None-Match']).toBe('*');
-    expect(putRequest.headers['If-Match']).toBeUndefined();
-    expect(JSON.parse(putRequest.data as string)).toEqual(local);
-    expect(harness.parseBackup).not.toHaveBeenCalled();
-    expect(harness.applyBackup).toHaveBeenCalledWith(local, 'merge');
-  });
-
-  it('appends the fixed file name without doubling the path separator', async () => {
-    const harness = createHarness({
-      request: sequence(response(404), response(201)),
+      request: sequence(response(404), response(404), response(201)),
     });
 
     await syncWebDavWithDeps({ ...CONFIG, url: 'https://dav.example.com/books' }, harness.deps);
 
-    expect(requests(harness)[0].url).toBe(
+    const [newRequest, legacyRequest] = requests(harness);
+    expect(newRequest.url).toBe(
+      'https://dav.example.com/books/french-reading/french-reading-progress.json',
+    );
+    expect(legacyRequest.url).toBe(
       'https://dav.example.com/books/french-reading-progress.json',
     );
   });
@@ -209,11 +229,13 @@ describe('syncWebDavWithDeps', () => {
     expect(harness.mergeBackups).toHaveBeenCalledWith(local, remote);
     const [getRequest, putRequest] = requests(harness);
     expect(getRequest.method).toBe('GET');
+    expect(getRequest.url).toBe(FILE_URL);
     expect(putRequest.method).toBe('PUT');
     expect(putRequest.headers['If-Match']).toBe('"v1"');
     expect(putRequest.headers['If-None-Match']).toBeUndefined();
     expect(JSON.parse(putRequest.data as string)).toEqual(merged);
     expect(harness.applyBackup).toHaveBeenCalledWith(merged, 'merge');
+    expect(requestsTo(harness, LEGACY_FILE_URL)).toHaveLength(0);
   });
 
   it('accepts a JSON string response', async () => {
@@ -293,6 +315,7 @@ describe('syncWebDavWithDeps', () => {
     expect(sent[1].headers['If-Match']).toBe('"v1"');
     expect(sent[3].headers['If-Match']).toBe('"v2"');
     expect(sent[5].headers['If-Match']).toBe('"v3"');
+    expect(sent.every((request) => request.url === FILE_URL)).toBe(true);
   });
 
   it('fails with conflict after two re-read and merge retries', async () => {
@@ -323,6 +346,7 @@ describe('syncWebDavWithDeps', () => {
       mergeBackups: () => merged,
       request: sequence(
         response(404),
+        response(404),
         response(412),
         response(200, { data: backup('remote'), headers: { ETag: '"raced"' } }),
         response(204),
@@ -332,28 +356,157 @@ describe('syncWebDavWithDeps', () => {
     await syncWebDavWithDeps(CONFIG, harness.deps);
 
     const sent = requests(harness);
-    expect(sent).toHaveLength(4);
-    expect(sent[1].headers['If-None-Match']).toBe('*');
-    expect(sent[3].headers['If-Match']).toBe('"raced"');
-    expect(JSON.parse(sent[3].data as string)).toEqual(merged);
+    expect(sent).toHaveLength(5);
+    expect(sent[2].headers['If-None-Match']).toBe('*');
+    expect(sent[4].headers['If-Match']).toBe('"raced"');
+    expect(JSON.parse(sent[4].data as string)).toEqual(merged);
     expect(harness.applyBackup).toHaveBeenCalledWith(merged, 'merge');
+    expect(requestsTo(harness, LEGACY_FILE_URL)).toHaveLength(1);
+  });
+
+  it('seeds the child backup from the legacy file without requiring its ETag or writing it', async () => {
+    const local = backup('local');
+    const legacy = backup('legacy');
+    const merged = backup('migrated');
+    const harness = createHarness({
+      createBackup: () => local,
+      mergeBackups: () => merged,
+      request: sequence(
+        response(404),
+        response(200, { data: legacy }),
+        response(201),
+      ),
+    });
+
+    await syncWebDavWithDeps(CONFIG, harness.deps);
+
+    const sent = requests(harness);
+    expect(sent.map((request) => `${request.method} ${request.url}`)).toEqual([
+      `GET ${FILE_URL}`,
+      `GET ${LEGACY_FILE_URL}`,
+      `PUT ${FILE_URL}`,
+    ]);
+    expect(sent[2].headers['If-None-Match']).toBe('*');
+    expect(JSON.parse(sent[2].data as string)).toEqual(merged);
+    expect(harness.parseBackup).toHaveBeenCalledWith(legacy);
+    expect(harness.mergeBackups).toHaveBeenCalledWith(local, legacy);
+    expect(harness.applyBackup).toHaveBeenCalledWith(merged, 'merge');
+    expect(harness.applyBackup.mock.invocationCallOrder[0]).toBeGreaterThan(
+      harness.request.mock.invocationCallOrder[2],
+    );
   });
 
   it.each([404, 409])(
-    'reports remoteMissingDirectory when creation keeps failing with %i',
-    async (status) => {
-      const responses = Array.from({ length: 6 }, (_, index) =>
-        index % 2 === 0 ? response(404) : response(status),
+    'creates the missing child directory after a conditional PUT returns %i',
+    async (initialStatus) => {
+      const local = backup('local');
+      const harness = createHarness({
+        createBackup: () => local,
+        request: sequence(
+          response(404),
+          response(404),
+          response(initialStatus),
+          response(201),
+          response(404),
+          response(404),
+          response(201),
+        ),
+      });
+
+      await syncWebDavWithDeps(CONFIG, harness.deps);
+
+      const sent = requests(harness);
+      expect(sent.map((request) => `${request.method} ${request.url}`)).toEqual([
+        `GET ${FILE_URL}`,
+        `GET ${LEGACY_FILE_URL}`,
+        `PUT ${FILE_URL}`,
+        `MKCOL ${DIRECTORY_URL}`,
+        `GET ${FILE_URL}`,
+        `GET ${LEGACY_FILE_URL}`,
+        `PUT ${FILE_URL}`,
+      ]);
+      expect(sent[3].data).toBeUndefined();
+      expect(sent[3].headers.Authorization).toBe(
+        basicAuthValue(`${CONFIG.username}:${CONFIG.password}`),
       );
-      const harness = createHarness({ request: sequence(...responses) });
+      expect(sent[3].headers['Content-Type']).toBeUndefined();
+      expect(sent[6].headers['If-None-Match']).toBe('*');
+      expect(harness.applyBackup).toHaveBeenCalledWith(local, 'merge');
+    },
+  );
+
+  it('treats a MKCOL 405 as an existing directory and re-enters the sync loop', async () => {
+    const local = backup('local');
+    const harness = createHarness({
+      createBackup: () => local,
+      request: sequence(
+        response(404),
+        response(404),
+        response(409),
+        response(405),
+        response(404),
+        response(404),
+        response(201),
+      ),
+    });
+
+    await syncWebDavWithDeps(CONFIG, harness.deps);
+
+    const sent = requests(harness);
+    expect(sent).toHaveLength(7);
+    expect(sent[3]).toMatchObject({ url: DIRECTORY_URL, method: 'MKCOL' });
+    expect(harness.applyBackup).toHaveBeenCalledWith(local, 'merge');
+  });
+
+  it.each([404, 409])(
+    'issues at most one MKCOL and reports a missing directory after repeated %i writes',
+    async (status) => {
+      const harness = createHarness({
+        request: sequence(
+          response(404),
+          response(404),
+          response(404),
+          response(201),
+          ...Array.from({ length: 3 }, () => [
+            response(404),
+            response(404),
+            response(status),
+          ]).flat(),
+        ),
+      });
 
       const error = await errorOf(syncWebDavWithDeps(CONFIG, harness.deps));
 
       expect(error.code).toBe('remoteMissingDirectory');
-      expect(harness.request).toHaveBeenCalledTimes(6);
+      expect(harness.request).toHaveBeenCalledTimes(13);
+      expect(
+        requests(harness).filter((request) => request.method === 'MKCOL'),
+      ).toHaveLength(1);
       expect(harness.applyBackup).not.toHaveBeenCalled();
     },
   );
+
+  const mkcolFailures: Array<[number, WebDavError['code']]> = [
+    [409, 'remoteMissingDirectory'],
+    [403, 'auth'],
+    [501, 'unsupportedServer'],
+  ];
+
+  it.each(mkcolFailures)('maps a MKCOL %i to %s', async (status, code) => {
+    const harness = createHarness({
+      request: sequence(response(404), response(404), response(404), response(status)),
+    });
+
+    const error = await errorOf(syncWebDavWithDeps(CONFIG, harness.deps));
+
+    expect(error.code).toBe(code);
+    expect(harness.request).toHaveBeenCalledTimes(4);
+    expect(requests(harness)[3]).toMatchObject({
+      url: DIRECTORY_URL,
+      method: 'MKCOL',
+    });
+    expect(harness.applyBackup).not.toHaveBeenCalled();
+  });
 
   it.each([401, 403])('maps GET %i to auth without leaking credentials', async (status) => {
     const harness = createHarness({
@@ -447,7 +600,7 @@ describe('syncWebDavWithDeps', () => {
 
   it('reports storage failures after a successful PUT instead of success', async () => {
     const harness = createHarness({
-      request: sequence(response(404), response(201)),
+      request: sequence(response(404), response(404), response(201)),
       applyBackup: () => {
         throw new Error('QuotaExceededError containing top-secret-password');
       },
@@ -457,7 +610,7 @@ describe('syncWebDavWithDeps', () => {
 
     expect(error.code).toBe('storage');
     expect(error.message).not.toContain(CONFIG.password);
-    expect(harness.request).toHaveBeenCalledTimes(2);
+    expect(harness.request).toHaveBeenCalledTimes(3);
   });
 
   it('does not send a create request when reading local data fails', async () => {
@@ -465,12 +618,12 @@ describe('syncWebDavWithDeps', () => {
       createBackup: () => {
         throw new Error('QuotaExceededError');
       },
-      request: sequence(response(404)),
+      request: sequence(response(404), response(404)),
     });
 
     const error = await errorOf(syncWebDavWithDeps(CONFIG, harness.deps));
 
     expect(error.code).toBe('storage');
-    expect(harness.request).toHaveBeenCalledTimes(1);
+    expect(harness.request).toHaveBeenCalledTimes(2);
   });
 });

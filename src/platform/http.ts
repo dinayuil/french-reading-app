@@ -1,9 +1,9 @@
-import { CapacitorHttp } from '@capacitor/core';
+import { CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { isNativeApp } from './runtime';
 
 export interface NativeHttpRequest {
   url: string;
-  method: 'GET' | 'PUT';
+  method: 'GET' | 'PUT' | 'MKCOL';
   headers: Record<string, string>;
   data?: string;
 }
@@ -38,6 +38,15 @@ export class NativeHttpUnavailableError extends Error {
 const CONNECT_TIMEOUT_MS = 15_000;
 const READ_TIMEOUT_MS = 30_000;
 
+interface WebDavPlugin {
+  createDirectory(options: {
+    url: string;
+    authorization: string;
+  }): Promise<{ status: number }>;
+}
+
+const WebDav = registerPlugin<WebDavPlugin>('WebDav');
+
 /**
  * Send WebDAV requests through the installed app's HTTP bridge. Both bridges
  * disable redirects to keep credentials on the configured server.
@@ -50,6 +59,14 @@ export async function nativeHttpRequest(
 
   if (!isNativeApp()) {
     throw new NativeHttpUnavailableError();
+  }
+
+  if (options.method === 'MKCOL') {
+    const { status } = await WebDav.createDirectory({
+      url: options.url,
+      authorization: options.headers.Authorization,
+    });
+    return { status, headers: {}, data: '' };
   }
 
   const response = await CapacitorHttp.request({

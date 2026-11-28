@@ -540,7 +540,9 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
           <h2 id="settings-sync-title" className="data-card__title">
             {t('settings.sync.title')}
           </h2>
-          <p className="data-card__body">{t('settings.sync.body')}</p>
+          <p id="webdav-url-hint" className="data-card__body">
+            {t('settings.sync.body')}
+          </p>
 
           <form className="data-sync" onSubmit={handleSync}>
             <div className="data-sync__field data-sync__field--wide">
@@ -554,6 +556,7 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
                 inputMode="url"
                 autoComplete="url"
                 placeholder={t('settings.sync.urlPlaceholder')}
+                aria-describedby="webdav-url-hint"
                 value={webdavUrl}
                 onChange={(event) => setWebdavUrl(event.target.value)}
                 disabled={syncing}

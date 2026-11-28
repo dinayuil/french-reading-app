@@ -59,17 +59,27 @@ describe('syncWebDav', () => {
     port.createBackup.mockReturnValue(local);
     port.nativeHttpRequest
       .mockResolvedValueOnce(response(404))
+      .mockResolvedValueOnce(response(404))
       .mockResolvedValueOnce(response(201));
 
     await expect(syncWebDav(CONFIG)).resolves.toMatchObject({
       syncedAt: expect.any(String),
     });
 
-    expect(port.nativeHttpRequest).toHaveBeenCalledTimes(2);
+    expect(port.nativeHttpRequest).toHaveBeenCalledTimes(3);
     expect(port.createBackup).toHaveBeenCalledTimes(1);
-    const put = port.nativeHttpRequest.mock.calls[1][0] as NativeHttpRequest;
-    expect(put.url).toBe(
+    const newFileGet = port.nativeHttpRequest.mock.calls[0][0] as NativeHttpRequest;
+    expect(newFileGet.url).toBe(
+      'https://dav.example.com/books/french-reading/french-reading-progress.json',
+    );
+    const legacyGet = port.nativeHttpRequest.mock.calls[1][0] as NativeHttpRequest;
+    expect(legacyGet.url).toBe(
       'https://dav.example.com/books/french-reading-progress.json',
+    );
+    expect(legacyGet.method).toBe('GET');
+    const put = port.nativeHttpRequest.mock.calls[2][0] as NativeHttpRequest;
+    expect(put.url).toBe(
+      'https://dav.example.com/books/french-reading/french-reading-progress.json',
     );
     expect(put.method).toBe('PUT');
     expect(JSON.parse(put.data as string)).toEqual(local);
