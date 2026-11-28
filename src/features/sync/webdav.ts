@@ -74,7 +74,6 @@ interface WebDavUrls {
   /** App-owned child directory; always slash-terminated for MKCOL. */
   directoryUrl: string;
   fileUrl: string;
-  legacyFileUrl: string;
 }
 
 function buildWebDavUrls(rawUrl: string): WebDavUrls {
@@ -96,18 +95,11 @@ function buildWebDavUrls(rawUrl: string): WebDavUrls {
   }
 
   const parentPath = url.pathname.replace(/\/+$/, '');
-  const directoryPath = `${parentPath}/${WEBDAV_DIRECTORY_NAME}`;
-  const withPath = (pathname: string): string => {
-    const target = new URL(url.toString());
-    target.pathname = pathname;
-    return target.toString();
-  };
-
-  return {
-    directoryUrl: withPath(`${directoryPath}/`),
-    fileUrl: withPath(`${directoryPath}/${WEBDAV_FILE_NAME}`),
-    legacyFileUrl: withPath(`${parentPath}/${WEBDAV_FILE_NAME}`),
-  };
+  const directoryPath = `${parentPath}/${WEBDAV_DIRECTORY_NAME}/`;
+  url.pathname = directoryPath;
+  const directoryUrl = url.toString();
+  url.pathname = `${directoryPath}${WEBDAV_FILE_NAME}`;
+  return { directoryUrl, fileUrl: url.toString() };
 }
 
 function basicAuthorization(username: string, password: string): string {
@@ -161,17 +153,11 @@ async function send(
   }
 }
 
-interface RemoteDocument {
-  backup: StudyBackup;
-  headers: Record<string, string> | undefined;
-}
-
-/** Common GET validation and parsing; no ETag requirement. */
-async function readRemoteDocument(
+async function readRemote(
   fileUrl: string,
   headers: Record<string, string>,
   deps: WebDavDeps,
-): Promise<RemoteDocument | null> {
+): Promise<RemoteBackup | null> {
   const response = await send(deps, {
     url: fileUrl,
     method: 'GET',
@@ -187,38 +173,12 @@ async function readRemoteDocument(
   }
   if (response.status !== 200) throw new WebDavError('network');
 
+  const etag = requireStrongETag(response.headers);
   try {
-    return {
-      backup: deps.parseBackup(response.data),
-      headers: response.headers,
-    };
+    return { backup: deps.parseBackup(response.data), etag };
   } catch {
     throw new WebDavError('invalidRemote');
   }
-}
-
-/** Read the active backup, which is always followed by a conditional write. */
-async function readRemote(
-  fileUrl: string,
-  headers: Record<string, string>,
-  deps: WebDavDeps,
-): Promise<RemoteBackup | null> {
-  const document = await readRemoteDocument(fileUrl, headers, deps);
-  if (!document) return null;
-  return {
-    backup: document.backup,
-    etag: requireStrongETag(document.headers),
-  };
-}
-
-/** Read the migration-only legacy backup; it is never conditionally written. */
-async function readLegacyBackup(
-  legacyFileUrl: string,
-  headers: Record<string, string>,
-  deps: WebDavDeps,
-): Promise<StudyBackup | null> {
-  const document = await readRemoteDocument(legacyFileUrl, headers, deps);
-  return document ? document.backup : null;
 }
 
 function createLocalBackup(deps: WebDavDeps): StudyBackup {
@@ -302,21 +262,6 @@ async function createDirectory(
 }
 
 /**
- * Build the payload for a first write to the child directory. The legacy file
- * under the configured parent is only read while the child backup is absent;
- * it is never written or deleted, so it stays available for rollback.
- */
-async function prepareCreateBackup(
-  legacyFileUrl: string,
-  getHeaders: Record<string, string>,
-  deps: WebDavDeps,
-): Promise<StudyBackup> {
-  const legacy = await readLegacyBackup(legacyFileUrl, getHeaders, deps);
-  if (legacy) return mergeLocalBackup(deps, legacy);
-  return createLocalBackup(deps);
-}
-
-/**
  * Protocol core with injectable platform/storage ports. `syncWebDav` below wires
  * the real Task 1/2 implementations; this export exists so the WebDAV protocol
  * can be tested without the native runtime or real learner data.
@@ -369,11 +314,7 @@ export async function syncWebDavWithDeps(
       throw new WebDavError('network');
     }
 
-    const local = await prepareCreateBackup(
-      urls.legacyFileUrl,
-      getHeaders,
-      deps,
-    );
+    const local = createLocalBackup(deps);
     const status = await putRemote(
       urls.fileUrl,
       serializeBackup(local),

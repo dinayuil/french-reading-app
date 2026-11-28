@@ -1,6 +1,6 @@
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // Matches the app's backup import limit.
 const SYNC_DIRECTORY_SUFFIX = '/french-reading/';
-const BACKUP_FILE_SUFFIX = '/french-reading-progress.json';
+const BACKUP_FILE_SUFFIX = `${SYNC_DIRECTORY_SUFFIX}french-reading-progress.json`;
 
 function webDavRequest(options) {
   const { url, method, headers, data } = options ?? {};
@@ -27,13 +27,14 @@ function webDavRequest(options) {
     throw new Error('Invalid WebDAV request.');
   }
 
-  // The shared file suffix also matches the legacy backup directly under the
-  // configured parent, so the first migration can read the old backup.
-  if (method === 'GET' && target.pathname.endsWith(BACKUP_FILE_SUFFIX)) {
+  if (!target.pathname.endsWith(BACKUP_FILE_SUFFIX)) {
+    throw new Error('Invalid WebDAV request.');
+  }
+
+  if (method === 'GET') {
     init.headers.Accept = 'application/json';
   } else if (
     method === 'PUT' &&
-    target.pathname.endsWith(BACKUP_FILE_SUFFIX) &&
     typeof data === 'string' &&
     Buffer.byteLength(data) <= MAX_BACKUP_BYTES
   ) {

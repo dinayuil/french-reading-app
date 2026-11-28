@@ -111,7 +111,6 @@ npm run windows:build  # 生成 x64 测试安装包
 - 导出包含学习记录、阅读进度和应用设置，不包含文章正文或 WebDAV 密码。重复合并相同记录不会重复累计学习时间。
 - 网页和 Windows 下载 JSON 文件；Android 使用系统文件选择导入，通过系统分享面板导出到用户选择的目标。
 - Android 和 Windows 安装版提供手动 WebDAV 同步。填写已有的 HTTP 或 HTTPS WebDAV 父目录、用户名与密码。同步时应用按需通过 `MKCOL` 创建 `french-reading/` 子目录，并读写 `french-reading/french-reading-progress.json`。首次建目录需要相应权限，读写备份需要服务支持强 ETag 和条件写入。HTTP 会明文传输登录凭据和备份。
-- 首次使用子目录时，应用会合并父目录中已有的 `french-reading-progress.json`。升级所有同步设备后，它们会共用子目录中的备份，父目录中的旧文件会留作备份。
 - 同步会合并学习记录，保留本机语言等设置；URL 和用户名可记住，密码仅在当前会话中使用，不进入导出文件。
 - 本阶段没有账号、付费、官方云服务或常驻后台同步。清除应用数据前请先导出或完成同步。
 
