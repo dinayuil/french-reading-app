@@ -86,7 +86,7 @@ npm run windows:start  # 构建并启动桌面窗口
 npm run windows:build  # 生成 x64 测试安装包
 ```
 
-安装包位于 `dist-windows/FrenchReading-Setup-<version>-x64.exe`。测试安装包未做代码签名。安装后可从开始菜单打开「Lire en français」。桌面端使用固定的 `frp://desktop/` 来源保存学习数据，升级时须保留该来源和应用标识。应用界面随安装包提供，文章从公开内容仓库联网加载。
+安装包位于 `dist-windows/FrenchReading-Setup-<version>-x64.exe`。打开安装包会显示安装向导，点击「安装」后才开始，确认前可以取消。测试安装包未做代码签名。安装后可从开始菜单打开「Lire en français」。桌面端使用固定的 `frp://desktop/` 来源保存学习数据，升级时须保留该来源和应用标识。应用界面随安装包提供，文章从公开内容仓库联网加载。
 
 在「设置」中可导入网页或 Android 导出的备份，也可通过 HTTP 或 HTTPS 连接已有的 WebDAV 目录。文章来源与许可链接由系统默认浏览器打开。
 

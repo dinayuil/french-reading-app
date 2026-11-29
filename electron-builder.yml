@@ -11,4 +11,5 @@ win:
   executableName: FrenchReading
   target: nsis
 nsis:
+  oneClick: false
   artifactName: FrenchReading-Setup-${version}-${arch}.${ext}
