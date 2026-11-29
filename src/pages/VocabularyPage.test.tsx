@@ -57,6 +57,9 @@ describe('VocabularyPage', () => {
     expect(
       screen.getByRole('link', { name: 'Lire un article' }),
     ).toHaveAttribute('href', '/');
+    expect(
+      screen.queryByRole('button', { name: 'Reprendre la lecture' }),
+    ).not.toBeInTheDocument();
   });
 
   it('lists entries with translation, French context and the source article', () => {

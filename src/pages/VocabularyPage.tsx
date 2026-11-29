@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   deleteVocabulary,
@@ -31,6 +31,9 @@ function entryMatches(entry: VocabularyEntry, query: string): boolean {
 
 export default function VocabularyPage() {
   const { t, i18n } = useTranslation();
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  const fromReading = state?.fromReading === true;
   const version = useStudyDataVersion();
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -40,6 +43,10 @@ export default function VocabularyPage() {
     { tone: 'success' | 'error'; text: string } | null
   >(null);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (fromReading) window.scrollTo(0, 0);
+  }, [fromReading]);
 
   const entries = useMemo(() => {
     const all = listVocabulary();
@@ -111,6 +118,15 @@ export default function VocabularyPage() {
   return (
     <div className="container page vocabulary-page">
       <header className="vocabulary-header">
+        {fromReading && (
+          <button
+            type="button"
+            className="data-button data-button--quiet vocabulary-header__back"
+            onClick={() => navigate(-1)}
+          >
+            {t('vocabulary.backToArticle')}
+          </button>
+        )}
         <div>
           <p className="vocabulary-header__kicker">{t('vocabulary.kicker')}</p>
           <h1 className="page__title vocabulary-header__title">

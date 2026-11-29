@@ -10,6 +10,10 @@
   margin-bottom: var(--space-6);
 }
 
+.vocabulary-header__back {
+  justify-self: start;
+}
+
 .vocabulary-header__kicker {
   display: inline-flex;
   align-items: center;

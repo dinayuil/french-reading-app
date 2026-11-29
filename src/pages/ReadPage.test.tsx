@@ -10,6 +10,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
 import ReadPage from './ReadPage';
+import VocabularyPage from './VocabularyPage';
 import {
   resolveArticleById,
   resolveArticleFamilyById,
@@ -148,6 +149,7 @@ function renderRead(path = '/read/2026-11-09-tour-eiffel') {
       <Routes>
         <Route path="/read/:id" element={<ReadPage />} />
         <Route path="/read" element={<ReadPage />} />
+        <Route path="/mots" element={<VocabularyPage />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -808,6 +810,52 @@ describe('ReadPage', () => {
     expect(
       screen.getByRole('link', { name: 'Voir le carnet' }),
     ).toHaveAttribute('href', '/mots');
+  });
+
+  it('returns to the open article and restores reading progress from the notebook', async () => {
+    mockSelection('Paris');
+    Object.defineProperty(window, 'scrollY', { value: 500, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 1_000, configurable: true });
+    Object.defineProperty(document.documentElement, 'scrollHeight', {
+      value: 2_000,
+      configurable: true,
+    });
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    renderRead();
+    await screen.findByRole('heading', { name: article.title });
+    window.dispatchEvent(new Event('scroll'));
+    await userEvent.click(screen.getByTestId('article-body'));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Ajouter au carnet' }),
+    );
+    await userEvent.click(screen.getByRole('link', { name: 'Voir le carnet' }));
+
+    expect(screen.getByRole('heading', { name: 'Mon carnet de mots' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Paris' })).toBeInTheDocument();
+    expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
+    await userEvent.click(screen.getByRole('button', { name: 'Reprendre la lecture' }));
+
+    expect(await screen.findByRole('heading', { name: article.title })).toBeInTheDocument();
+    await waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(0, 500));
+  });
+
+  it.each([
+    { source: 'glossary panel', opener: /situé/, addLabel: 'Ajouter ce mot au carnet' },
+    { source: 'marked words', opener: null, addLabel: 'Tout ajouter au carnet' },
+  ])('returns from the notebook opened through the $source', async ({ opener, addLabel }) => {
+    if (!opener) setArticleMark(article.id, 'situé', true);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    renderRead();
+    await screen.findByRole('heading', { name: article.title });
+
+    if (opener) await userEvent.click(screen.getByRole('button', { name: opener }));
+    await userEvent.click(screen.getByRole('button', { name: addLabel }));
+    await userEvent.click(screen.getByRole('link', { name: 'Voir le carnet' }));
+
+    expect(screen.getByRole('article', { name: 'situé' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Reprendre la lecture' }));
+    expect(await screen.findByRole('heading', { name: article.title })).toBeInTheDocument();
   });
 
   it('stores the original source sentence when adding a glossary term', async () => {

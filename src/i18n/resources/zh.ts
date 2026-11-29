@@ -296,6 +296,7 @@ const zh = {
   },
   vocabulary: {
     title: '我的单词本',
+    backToArticle: '返回文章',
     kicker: '词汇',
     intro: '这里保存你从阅读或练习中主动加入的单词和短语；练习中标记的生词不会自动进入单词本。',
     searchLabel: '搜索单词本',

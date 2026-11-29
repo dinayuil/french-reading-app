@@ -1,6 +1,5 @@
 import { useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { normalizeMarkedTerm } from '../features/marks/articleMarks';
 import {
@@ -15,6 +14,7 @@ import {
   useStudyDataVersion,
 } from '../lib/studyDataEvents';
 import type { Article } from '../types/content';
+import ViewVocabularyLink from './ViewVocabularyLink';
 
 interface MarkedTermsProps {
   terms: string[];
@@ -158,9 +158,7 @@ export default function MarkedTerms({
       {article && hasSaved && (
         <p className="marked-terms__status" role={allSaved ? 'status' : undefined}>
           {allSaved && <>{t('marks.allInVocabulary')}{' '}</>}
-          <Link to="/mots" className="marked-terms__link">
-            {t('read.viewVocabulary')}
-          </Link>
+          <ViewVocabularyLink className="marked-terms__link" />
         </p>
       )}
       {article && vocabularyError && (

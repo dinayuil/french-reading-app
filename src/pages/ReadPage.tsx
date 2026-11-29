@@ -26,6 +26,7 @@ import LicenseBlock from '../components/LicenseBlock';
 import MarkedTerms from '../components/MarkedTerms';
 import SourceAttribution from '../components/SourceAttribution';
 import ArticleImage from '../components/ArticleImage';
+import ViewVocabularyLink from '../components/ViewVocabularyLink';
 import type { Article, ArticleIndexEntry } from '../types/content';
 import '../styles/read.css';
 
@@ -530,13 +531,10 @@ function ArticleReader({
             {addedTerm === selection.text && (
               <p className="selection-toolbar__status" role="status">
                 {t('read.addedToVocabulary')}{' '}
-                <Link
-                  to="/mots"
+                <ViewVocabularyLink
                   onClick={clearArticleSelection}
                   className="selection-toolbar__link"
-                >
-                  {t('read.viewVocabulary')}
-                </Link>
+                />
               </p>
             )}
           </div>
@@ -604,13 +602,10 @@ function ArticleReader({
                 {panelNotice.tone === 'success' && (
                   <>
                     {' '}
-                    <Link
-                      to="/mots"
+                    <ViewVocabularyLink
                       onClick={clearArticleSelection}
                       className="explanation-panel__link"
-                    >
-                      {t('read.viewVocabulary')}
-                    </Link>
+                    />
                   </>
                 )}
               </p>

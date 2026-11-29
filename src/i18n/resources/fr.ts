@@ -311,6 +311,7 @@ const fr = {
   },
   vocabulary: {
     title: 'Mon carnet de mots',
+    backToArticle: 'Reprendre la lecture',
     kicker: 'Vocabulaire',
     intro:
       "Les mots et expressions que vous ajoutez depuis une lecture ou un exercice. Les mots marqués pendant un exercice n'y entrent pas automatiquement.",
