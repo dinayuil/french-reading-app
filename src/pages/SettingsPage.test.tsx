@@ -15,6 +15,7 @@ import * as files from '../platform/files';
 import * as runtime from '../platform/runtime';
 import * as credentials from '../platform/webdavCredentials';
 import * as webdav from '../features/sync/webdav';
+import type { AutomaticWebDavStatus } from '../features/sync/useAutomaticWebDavSync';
 import type { StudyBackup, StudyData } from '../features/data/backup';
 import type { VocabularyEntry } from '../types/progress';
 
@@ -125,10 +126,10 @@ const VOCABULARY_ENTRY: VocabularyEntry = {
   updatedAt: '2026-11-10T09:00:00.000Z',
 };
 
-function renderPage() {
+function renderPage(automaticSync?: AutomaticWebDavStatus) {
   return render(
     <MemoryRouter initialEntries={['/settings']}>
-      <SettingsPage />
+      <SettingsPage automaticSync={automaticSync} />
     </MemoryRouter>,
   );
 }
@@ -666,6 +667,21 @@ describe('SettingsPage', () => {
       username: 'alice',
       password: 'new-password',
     }));
+  });
+
+  it('shows the offline status and keeps manual sync available for a saved WebDAV account', async () => {
+    vi.mocked(runtime.isNativeApp).mockReturnValue(true);
+    vi.mocked(credentials.loadWebDavCredentials).mockResolvedValue({
+      url: 'https://dav.example.com/study',
+      username: 'alice',
+      password: 'saved-password',
+    });
+    renderPage({ state: 'offline' });
+
+    const region = screen.getByRole('region', { name: 'Synchronisation WebDAV' });
+    expect(await within(region).findByRole('status')).toHaveTextContent(/Hors ligne/);
+    expect(within(region).getByRole('button', { name: 'Synchroniser' })).toBeEnabled();
+    expect(webdav.syncWebDav).not.toHaveBeenCalled();
   });
 
   it('keeps the typed password and reports a save failure after a successful sync', async () => {

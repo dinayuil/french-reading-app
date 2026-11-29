@@ -33,6 +33,7 @@ import {
 import type {
   StoredPracticeSession,
   StoredReadingSession,
+  StudyRecordsWriteSource,
 } from './studyData';
 import {
   isIsoDateString,
@@ -60,6 +61,14 @@ export interface StudyBackup {
   version: 1 | 2 | 3;
   exportedAt: string;
   data: StudyData;
+}
+
+export interface ApplyBackupOptions {
+  /**
+   * Default local imports refresh open views. WebDAV applies with `sync` so the
+   * sync caller owns the refresh and a remote merge cannot loop back.
+   */
+  source?: StudyRecordsWriteSource;
 }
 
 function utf8ByteLength(value: string): number {
@@ -408,6 +417,75 @@ export function mergeBackups(
   };
 }
 
+function compareProgressByArticle(
+  left: ReadingProgress,
+  right: ReadingProgress,
+): number {
+  if (left.articleId < right.articleId) return -1;
+  if (left.articleId > right.articleId) return 1;
+  return 0;
+}
+
+/**
+ * Marked words are a set for sync purposes; their stored order must not make
+ * otherwise identical backups look different.
+ */
+function canonicalPracticeSession(
+  session: StoredPracticeSession,
+): StoredPracticeSession {
+  return {
+    ...session,
+    markedWords: [...session.markedWords].sort(),
+  };
+}
+
+/** Canonical learning content, without per-device settings or export time. */
+function canonicalLearningData(backup: StudyBackup): string {
+  return JSON.stringify({
+    readingSessions: [...backup.data.readingSessions].sort(compareIds),
+    practiceSessions: backup.data.practiceSessions
+      .map(canonicalPracticeSession)
+      .sort(compareIds),
+    readingProgress: [...backup.data.readingProgress].sort(
+      compareProgressByArticle,
+    ),
+    vocabulary: mergeVocabularyLists(backup.data.vocabulary ?? []),
+    articleMarks: mergeArticleMarks(backup.data.articleMarks ?? []),
+  });
+}
+
+/**
+ * Whether two parsed backups carry the same synced learning data. Array order
+ * is canonicalized and settings/exportedAt are ignored, so only a real local
+ * change forces a remote write.
+ */
+export function haveSameSyncedLearningData(
+  left: StudyBackup,
+  right: StudyBackup,
+): boolean {
+  return canonicalLearningData(left) === canonicalLearningData(right);
+}
+
+/**
+ * Whether a raw backup payload declares the current schema. Parsing upgrades
+ * v1/v2 documents in memory, so the untouched remote payload is checked too.
+ */
+export function isCurrentBackupPayload(input: unknown): boolean {
+  let value: unknown = input;
+  if (typeof input === 'string') {
+    try {
+      value = JSON.parse(input);
+    } catch {
+      return false;
+    }
+  }
+  return (
+    isRecord(value) &&
+    value.format === STUDY_BACKUP_FORMAT &&
+    value.version === STUDY_BACKUP_VERSION
+  );
+}
+
 function snapshotSettingsRaw(): string | null {
   return readRaw('settings');
 }
@@ -427,6 +505,7 @@ function rollbackValue(key: string, value: string | null): void {
 function replaceStudyData(
   parsed: StudyBackup,
   snapshotPrevious: boolean,
+  options: ApplyBackupOptions = {},
 ): void {
   const previousDataRaw = readRaw(STUDY_DATA_KEY);
   const previousSettingsRaw = snapshotSettingsRaw();
@@ -443,8 +522,10 @@ function replaceStudyData(
   }
 
   try {
-    writeStudyRecords(parsed.data);
+    // Settings are written first so a failed import never notifies local
+    // subscribers (and so never enqueues an automatic sync) before rollback.
     writeSettingsStrict(parsed.data.settings);
+    writeStudyRecords(parsed.data, { source: options.source });
   } catch (error) {
     rollbackValue(STUDY_DATA_KEY, previousDataRaw);
     rollbackValue('settings', previousSettingsRaw);
@@ -455,17 +536,18 @@ function replaceStudyData(
 export function applyBackup(
   backup: StudyBackup,
   mode: 'merge' | 'replace',
+  options: ApplyBackupOptions = {},
 ): void {
   const parsed = parseBackup(backup);
 
   if (mode === 'merge') {
     const current = readStudyData();
     const merged = mergeData(current, parsed.data);
-    writeStudyRecords(merged);
+    writeStudyRecords(merged, { source: options.source });
     return;
   }
 
-  replaceStudyData(parsed, true);
+  replaceStudyData(parsed, true, options);
 }
 
 export function restorePreviousBackup(): void {

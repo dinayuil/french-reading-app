@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { StudyBackup } from '../data/backup';
+import {
+  mergeBackups,
+  parseBackup,
+  type StudyBackup,
+  type StudyData,
+} from '../data/backup';
 import type { NativeHttpRequest, NativeHttpResponse } from '../../platform/http';
 import {
   WebDavError,
@@ -17,8 +22,45 @@ const CONFIG: WebDavConfig = {
 const DIRECTORY_URL = 'https://dav.example.com/books/french-reading/';
 const FILE_URL = `${DIRECTORY_URL}french-reading-progress.json`;
 
+const T1 = '2026-11-01T10:00:00.000Z';
+const T2 = '2026-11-02T10:00:00.000Z';
+
 function backup(marker: string): StudyBackup {
   return { marker } as unknown as StudyBackup;
+}
+
+function studyBackup(
+  overrides: Partial<StudyData> = {},
+  exportedAt = T1,
+): StudyBackup {
+  return {
+    format: 'frp-study-backup',
+    version: 3,
+    exportedAt,
+    data: {
+      readingSessions: [],
+      practiceSessions: [],
+      readingProgress: [],
+      vocabulary: [],
+      articleMarks: [],
+      settings: {
+        uiLanguage: 'fr',
+        onboardingSeen: false,
+        practiceTimerVisible: true,
+      },
+      ...overrides,
+    },
+  };
+}
+
+function readingSession(overrides: Partial<StudyData['readingSessions'][number]> = {}) {
+  return {
+    id: 'reading-a',
+    articleId: 'article-a',
+    startedAt: T1,
+    durationMs: 1_000,
+    ...overrides,
+  };
 }
 
 function response(
@@ -224,6 +266,138 @@ describe('syncWebDavWithDeps', () => {
     expect(putRequest.headers['If-None-Match']).toBeUndefined();
     expect(JSON.parse(putRequest.data as string)).toEqual(merged);
     expect(harness.applyBackup).toHaveBeenCalledWith(merged, 'merge');
+  });
+
+  it('skips the write when an automatic sync finds the remote already merged', async () => {
+    const local = studyBackup({
+      settings: {
+        uiLanguage: 'zh',
+        onboardingSeen: true,
+        practiceTimerVisible: false,
+      },
+    });
+    const remote = studyBackup(
+      {
+        readingSessions: [
+          readingSession({ id: 'reading-b', articleId: 'article-b' }),
+          readingSession(),
+        ],
+      },
+      T2,
+    );
+    const harness = createHarness({
+      createBackup: () => local,
+      parseBackup,
+      mergeBackups,
+      request: sequence(
+        response(200, {
+          data: JSON.stringify(remote),
+          headers: { ETag: '"v1"' },
+        }),
+      ),
+    });
+
+    const result = await syncWebDavWithDeps(CONFIG, harness.deps, {
+      skipUnchangedWrite: true,
+    });
+
+    expect(result.syncedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(requests(harness)).toHaveLength(1);
+    expect(harness.applyBackup).toHaveBeenCalledTimes(1);
+    const applied = harness.applyBackup.mock.calls[0][0] as StudyBackup;
+    expect(
+      applied.data.readingSessions.map((session) => session.id),
+    ).toEqual(['reading-a', 'reading-b']);
+    expect(applied.data.settings).toEqual(parseBackup(local).data.settings);
+  });
+
+  it('rewrites an older remote schema even when the learning data matches', async () => {
+    const local = studyBackup();
+    const remote: StudyBackup = { ...studyBackup(), version: 2 };
+    const harness = createHarness({
+      createBackup: () => local,
+      parseBackup,
+      mergeBackups,
+      request: sequence(
+        response(200, {
+          data: JSON.stringify(remote),
+          headers: { ETag: '"v1"' },
+        }),
+        response(204),
+      ),
+    });
+
+    await syncWebDavWithDeps(CONFIG, harness.deps, {
+      skipUnchangedWrite: true,
+    });
+
+    const sent = requests(harness);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].method).toBe('PUT');
+    expect(sent[1].headers['If-Match']).toBe('"v1"');
+  });
+
+  it('uploads local changes even when automatic sync skips unchanged writes', async () => {
+    const local = studyBackup({
+      readingProgress: [
+        {
+          articleId: 'article-a',
+          position: 0.5,
+          completed: false,
+          updatedAt: T2,
+        },
+      ],
+    });
+    const remote = studyBackup();
+    const expected = mergeBackups(local, remote);
+    const harness = createHarness({
+      createBackup: () => local,
+      parseBackup,
+      mergeBackups,
+      request: sequence(
+        response(200, {
+          data: JSON.stringify(remote),
+          headers: { ETag: '"v1"' },
+        }),
+        response(204),
+      ),
+    });
+
+    await syncWebDavWithDeps(CONFIG, harness.deps, {
+      skipUnchangedWrite: true,
+    });
+
+    const sent = requests(harness);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].method).toBe('PUT');
+    expect(sent[1].headers['If-Match']).toBe('"v1"');
+    expect(JSON.parse(sent[1].data as string).data).toEqual(expected.data);
+    expect(harness.applyBackup).toHaveBeenCalledTimes(1);
+    const applied = harness.applyBackup.mock.calls[0][0] as StudyBackup;
+    expect(applied.data).toEqual(expected.data);
+  });
+
+  it('keeps writing by default when the remote already matches', async () => {
+    const local = studyBackup();
+    const remote = studyBackup();
+    const harness = createHarness({
+      createBackup: () => local,
+      parseBackup,
+      mergeBackups,
+      request: sequence(
+        response(200, {
+          data: JSON.stringify(remote),
+          headers: { ETag: '"v1"' },
+        }),
+        response(204),
+      ),
+    });
+
+    await syncWebDavWithDeps(CONFIG, harness.deps);
+
+    expect(requests(harness)).toHaveLength(2);
+    expect(requests(harness)[1].method).toBe('PUT');
+    expect(harness.applyBackup).toHaveBeenCalledTimes(1);
   });
 
   it('accepts a JSON string response', async () => {

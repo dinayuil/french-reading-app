@@ -9,6 +9,8 @@ const port = vi.hoisted(() => ({
   parseBackup: vi.fn(),
   mergeBackups: vi.fn(),
   applyBackup: vi.fn(),
+  isCurrentBackupPayload: vi.fn(),
+  haveSameSyncedLearningData: vi.fn(),
 }));
 
 vi.mock('../../platform/http', () => ({
@@ -21,6 +23,8 @@ vi.mock('../data/backup', () => ({
   parseBackup: port.parseBackup,
   mergeBackups: port.mergeBackups,
   applyBackup: port.applyBackup,
+  isCurrentBackupPayload: port.isCurrentBackupPayload,
+  haveSameSyncedLearningData: port.haveSameSyncedLearningData,
 }));
 
 import { syncWebDav, type WebDavConfig } from './webdav';
@@ -84,6 +88,61 @@ describe('syncWebDav', () => {
     );
     expect(put.method).toBe('PUT');
     expect(JSON.parse(put.data as string)).toEqual(local);
-    expect(port.applyBackup).toHaveBeenCalledWith(local, 'merge');
+    expect(port.applyBackup).toHaveBeenCalledWith(local, 'merge', {
+      source: 'sync',
+    });
+  });
+
+  it('does not inspect the raw schema during a manual sync', async () => {
+    const local = backup('local');
+    const remote = backup('remote');
+    const merged = backup('merged');
+    port.supportsWebDav.mockReturnValue(true);
+    port.createBackup.mockReturnValue(local);
+    port.parseBackup.mockReturnValue(remote);
+    port.mergeBackups.mockReturnValue(merged);
+    port.nativeHttpRequest
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: { ETag: '"v1"' },
+        data: '{}',
+      })
+      .mockResolvedValueOnce(response(204));
+
+    await syncWebDav(CONFIG);
+
+    expect(port.nativeHttpRequest).toHaveBeenCalledTimes(2);
+    expect(port.isCurrentBackupPayload).not.toHaveBeenCalled();
+    expect(port.haveSameSyncedLearningData).not.toHaveBeenCalled();
+  });
+
+  it('wires automatic sync to the sync source and skips an unchanged write', async () => {
+    const local = backup('local');
+    const remote = backup('remote');
+    const merged = backup('merged');
+    port.supportsWebDav.mockReturnValue(true);
+    port.createBackup.mockReturnValue(local);
+    port.parseBackup.mockReturnValue(remote);
+    port.mergeBackups.mockReturnValue(merged);
+    port.isCurrentBackupPayload.mockReturnValue(true);
+    port.haveSameSyncedLearningData.mockReturnValue(true);
+    port.nativeHttpRequest.mockResolvedValueOnce({
+      status: 200,
+      headers: { ETag: '"v1"' },
+      data: '{}',
+    });
+
+    await expect(
+      syncWebDav(CONFIG, { skipUnchangedWrite: true }),
+    ).resolves.toMatchObject({ syncedAt: expect.any(String) });
+
+    expect(port.nativeHttpRequest).toHaveBeenCalledTimes(1);
+    expect(port.haveSameSyncedLearningData).toHaveBeenCalledWith(
+      remote,
+      merged,
+    );
+    expect(port.applyBackup).toHaveBeenCalledWith(merged, 'merge', {
+      source: 'sync',
+    });
   });
 });

@@ -8,11 +8,13 @@ import ReadPage from './pages/ReadPage';
 import SettingsPage from './pages/SettingsPage';
 import StatsPage from './pages/StatsPage';
 import VocabularyPage from './pages/VocabularyPage';
+import { useAutomaticWebDavSync } from './features/sync/useAutomaticWebDavSync';
 import { useReleaseUpdates } from './features/updates/useReleaseUpdates';
 import { appBasename } from './lib/basename';
 
 export default function App() {
   const releaseUpdates = useReleaseUpdates();
+  const automaticSync = useAutomaticWebDavSync();
 
   return (
     <BrowserRouter basename={appBasename(import.meta.env.BASE_URL)}>
@@ -22,7 +24,10 @@ export default function App() {
           <Route path="/read/:id" element={<ReadPage />} />
           <Route path="/practice/:id" element={<PracticePage />} />
           <Route path="/stats" element={<StatsPage />} />
-          <Route path="/settings" element={<SettingsPage releaseUpdates={releaseUpdates} />} />
+          <Route
+            path="/settings"
+            element={<SettingsPage releaseUpdates={releaseUpdates} automaticSync={automaticSync} />}
+          />
           <Route path="/data" element={<Navigate to="/stats" replace />} />
           <Route path="/mots" element={<VocabularyPage />} />
           <Route path="/aide" element={<HelpPage />} />

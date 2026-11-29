@@ -9,6 +9,7 @@ import {
   savePracticeSession,
   saveReadingProgress,
   saveReadingSession,
+  subscribeToLocalStudyRecords,
   writeStudyRecords,
 } from './studyData';
 import type { ArticleWordMark, VocabularyEntry } from '../../types/progress';
@@ -215,6 +216,46 @@ describe('study data storage', () => {
       }),
     ).toThrow('quota exceeded');
     expect(() => writeStudyRecords(emptyData())).toThrow('quota exceeded');
+  });
+
+  it('notifies local record subscribers after committed local writes only', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToLocalStudyRecords(listener);
+    try {
+      writeStudyRecords(emptyData());
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      saveReadingSession({
+        id: 'reading-a',
+        articleId: 'a',
+        startedAt: T1,
+        durationMs: 1_000,
+      });
+      expect(listener).toHaveBeenCalledTimes(2);
+
+      writeStudyRecords(emptyData(), { source: 'sync' });
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+
+    writeStudyRecords(emptyData());
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not notify subscribers when storage rejects the write', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToLocalStudyRecords(listener);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded');
+    });
+
+    try {
+      expect(() => writeStudyRecords(emptyData())).toThrow('quota exceeded');
+      expect(listener).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('reads no progress for an article without a record', () => {

@@ -28,6 +28,13 @@ export const PRACTICE_SESSIONS_KEY = 'practice-sessions';
 export type StoredReadingSession = ReadingSession & { id: string };
 export type StoredPracticeSession = PracticeSession & { id: string };
 
+/** Local writes refresh open views; sync writes are announced by the sync caller. */
+export type StudyRecordsWriteSource = 'local' | 'sync';
+
+export interface StudyRecordsWriteOptions {
+  source?: StudyRecordsWriteSource;
+}
+
 export interface StudyRecords {
   readingSessions: StoredReadingSession[];
   practiceSessions: StoredPracticeSession[];
@@ -321,8 +328,37 @@ export function readStudyRecords(): StudyRecords {
   return readCanonical() ?? readLegacy();
 }
 
+const localStudyRecordListeners = new Set<() => void>();
+
+/**
+ * Registers a listener for successful local learning-record writes. Writes
+ * applied from WebDAV pass `{ source: 'sync' }` and stay silent: the sync
+ * caller refreshes open views once, so remote merges cannot loop back.
+ */
+export function subscribeToLocalStudyRecords(
+  listener: () => void,
+): () => void {
+  localStudyRecordListeners.add(listener);
+  return () => {
+    localStudyRecordListeners.delete(listener);
+  };
+}
+
+function notifyLocalStudyRecords(): void {
+  for (const listener of [...localStudyRecordListeners]) {
+    try {
+      listener();
+    } catch {
+      // A view refresh must not turn a committed save into a failed one.
+    }
+  }
+}
+
 /** Atomically writes all learning records to one storage key. */
-export function writeStudyRecords(records: StudyRecords): void {
+export function writeStudyRecords(
+  records: StudyRecords,
+  options: StudyRecordsWriteOptions = {},
+): void {
   writeJSONStrict(STUDY_DATA_KEY, {
     readingSessions: records.readingSessions,
     practiceSessions: records.practiceSessions,
@@ -330,6 +366,9 @@ export function writeStudyRecords(records: StudyRecords): void {
     vocabulary: records.vocabulary ?? [],
     articleMarks: records.articleMarks ?? [],
   });
+  if ((options.source ?? 'local') === 'local') {
+    notifyLocalStudyRecords();
+  }
 }
 
 function upsertById<T extends { id: string }>(items: T[], item: T): T[] {

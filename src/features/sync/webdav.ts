@@ -1,6 +1,13 @@
 import type { StudyBackup } from '../data/backup';
 import type { NativeHttpRequest, NativeHttpResponse } from '../../platform/http';
-import { applyBackup, createBackup, mergeBackups, parseBackup } from '../data/backup';
+import {
+  applyBackup,
+  createBackup,
+  haveSameSyncedLearningData,
+  isCurrentBackupPayload,
+  mergeBackups,
+  parseBackup,
+} from '../data/backup';
 import { nativeHttpRequest, supportsWebDav } from '../../platform/http';
 import { readJSON, writeJSON } from '../../lib/storage';
 
@@ -13,6 +20,14 @@ export interface WebDavConfig {
 export interface WebDavSettings {
   url: string;
   username: string;
+}
+
+export interface WebDavSyncOptions {
+  /**
+   * Automatic foreground syncs skip the conditional PUT when the remote
+   * already holds the merged learning data. Manual syncs keep the default.
+   */
+  skipUnchangedWrite?: boolean;
 }
 
 export type WebDavErrorCode =
@@ -74,6 +89,8 @@ const MAX_CONFLICT_RETRIES = 2;
 interface RemoteBackup {
   backup: StudyBackup;
   etag: string;
+  /** The raw payload was already written with the current schema. */
+  isCurrentVersion: boolean;
 }
 
 interface WebDavUrls {
@@ -163,6 +180,7 @@ async function readRemote(
   fileUrl: string,
   headers: Record<string, string>,
   deps: WebDavDeps,
+  checkCurrentVersion: boolean,
 ): Promise<RemoteBackup | null> {
   const response = await send(deps, {
     url: fileUrl,
@@ -180,7 +198,12 @@ async function readRemote(
 
   const etag = requireStrongETag(response.headers);
   try {
-    return { backup: deps.parseBackup(response.data), etag };
+    return {
+      backup: deps.parseBackup(response.data),
+      etag,
+      isCurrentVersion:
+        checkCurrentVersion && isCurrentBackupPayload(response.data),
+    };
   } catch {
     throw new WebDavError('invalidRemote');
   }
@@ -274,6 +297,7 @@ async function createDirectory(
 export async function syncWebDavWithDeps(
   config: WebDavConfig,
   deps: WebDavDeps,
+  options: WebDavSyncOptions = {},
 ): Promise<{ syncedAt: string }> {
   if (!deps.isNativeApp()) throw new WebDavError('nativeOnly');
 
@@ -288,10 +312,27 @@ export async function syncWebDavWithDeps(
   let deferredDirectoryError: WebDavError | null = null;
 
   for (;;) {
-    const remote = await readRemote(urls.fileUrl, getHeaders, deps);
+    const remote = await readRemote(
+      urls.fileUrl,
+      getHeaders,
+      deps,
+      options.skipUnchangedWrite === true,
+    );
 
     if (remote) {
       const merged = mergeLocalBackup(deps, remote.backup);
+
+      // Automatic syncs read and merge even when nothing changed locally, but
+      // leave an already-current remote file untouched.
+      if (
+        options.skipUnchangedWrite &&
+        remote.isCurrentVersion &&
+        haveSameSyncedLearningData(remote.backup, merged)
+      ) {
+        applyLocalBackup(deps, merged);
+        return { syncedAt: new Date().toISOString() };
+      }
+
       const status = await putRemote(
         urls.fileUrl,
         serializeBackup(merged),
@@ -375,15 +416,23 @@ export async function syncWebDavWithDeps(
 
 export async function syncWebDav(
   config: WebDavConfig,
+  options: WebDavSyncOptions = {},
 ): Promise<{ syncedAt: string }> {
-  return syncWebDavWithDeps(config, {
-    isNativeApp: supportsWebDav,
-    nativeHttpRequest,
-    createBackup,
-    parseBackup,
-    mergeBackups,
-    applyBackup,
-  });
+  return syncWebDavWithDeps(
+    config,
+    {
+      isNativeApp: supportsWebDav,
+      nativeHttpRequest,
+      createBackup,
+      parseBackup,
+      mergeBackups,
+      // A remote merge is announced by this sync's caller, never by the
+      // local-write subscription that would refresh views.
+      applyBackup: (backup, mode) =>
+        applyBackup(backup, mode, { source: 'sync' }),
+    },
+    options,
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

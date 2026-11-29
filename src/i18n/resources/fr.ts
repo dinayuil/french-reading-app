@@ -267,13 +267,17 @@ const fr = {
       username: "Nom d'utilisateur",
       password: 'Mot de passe',
       passwordHint:
-        'Après une synchronisation réussie, le mot de passe est stocké sous forme chiffrée sur cet appareil. Saisissez ici le nouveau mot de passe pour le remplacer.',
+        'Après la première synchronisation réussie, le mot de passe est chiffré et la synchronisation se fait automatiquement quand l’application est ouverte. Saisissez ici un nouveau mot de passe pour le remplacer.',
       passwordSaved: 'Mot de passe enregistré',
       credentialsLoadError: 'Impossible de lire le mot de passe WebDAV enregistré. Saisissez-le à nouveau.',
       credentialsSaveError: 'La synchronisation a réussi, mais le mot de passe n’a pas pu être enregistré. Vous devrez peut-être le ressaisir à la prochaine ouverture des paramètres.',
       button: 'Synchroniser',
       busy: 'Synchronisation…',
       success: 'Synchronisé à {{time}}.',
+      automaticBusy: 'Synchronisation automatique en cours…',
+      automaticOffline: 'Hors ligne. La synchronisation reprendra au retour de la connexion.',
+      automaticSuccess: 'Dernière synchronisation automatique à {{time}}.',
+      automaticError: 'Échec de la synchronisation automatique. {{reason}}',
       errors: {
         nativeOnly:
           "La synchronisation est disponible dans les applications Android et Windows.",

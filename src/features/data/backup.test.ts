@@ -5,6 +5,8 @@ import {
   createBackup,
   getStudySummary,
   hasPreviousBackup,
+  haveSameSyncedLearningData,
+  isCurrentBackupPayload,
   mergeBackups,
   parseBackup,
   readStudyData,
@@ -17,6 +19,7 @@ import {
   savePracticeSession,
   saveReadingProgress,
   saveReadingSession,
+  subscribeToLocalStudyRecords,
   writeStudyRecords,
 } from './studyData';
 import { DEFAULT_SETTINGS } from '../../lib/settings';
@@ -736,11 +739,61 @@ describe('study backups', () => {
       originalSetItem.call(this, key, value);
     });
 
-    expect(() => applyBackup(replacement, 'replace')).toThrow('quota exceeded');
+    const listener = vi.fn();
+    const unsubscribe = subscribeToLocalStudyRecords(listener);
+    try {
+      expect(() => applyBackup(replacement, 'replace')).toThrow(
+        'quota exceeded',
+      );
+    } finally {
+      unsubscribe();
+    }
 
     const data = readStudyData();
     expect(data.readingSessions.map((item) => item.id)).toEqual(['reading-a']);
     expect(data.settings).toEqual(zhSettings);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('rolls back settings when study data fails after settings are written', () => {
+    seedSettings(zhSettings);
+    saveReadingSession(readingSession());
+    const replacement = makeBackup(
+      makeData({
+        readingSessions: [
+          readingSession({ id: 'reading-b', articleId: 'article-b' }),
+        ],
+        settings: frSettings,
+      }),
+    );
+    const originalSetItem = Storage.prototype.setItem;
+    let studyWrites = 0;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === 'frp:study-data' && studyWrites === 0) {
+        studyWrites += 1;
+        throw new Error('quota exceeded');
+      }
+      originalSetItem.call(this, key, value);
+    });
+    const listener = vi.fn();
+    const unsubscribe = subscribeToLocalStudyRecords(listener);
+
+    try {
+      expect(() => applyBackup(replacement, 'replace')).toThrow(
+        'quota exceeded',
+      );
+    } finally {
+      unsubscribe();
+    }
+
+    const data = readStudyData();
+    expect(data.readingSessions.map((item) => item.id)).toEqual(['reading-a']);
+    expect(data.settings).toEqual(zhSettings);
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it('throws and keeps the previous state when a merge cannot be written', () => {
@@ -1319,6 +1372,96 @@ describe('study backups', () => {
     expect(readStudyData().readingSessions.map((item) => item.id)).toEqual([
       'reading-remote',
     ]);
+  });
+
+  it('compares synced learning data canonically while ignoring settings and export time', () => {
+    const practice = practiceSession({ markedWords: ['mot', 'bonjour'] });
+    const left = makeBackup(
+      makeData({
+        readingSessions: [
+          readingSession({ id: 'reading-b', articleId: 'article-b' }),
+          readingSession(),
+        ],
+        practiceSessions: [practice],
+      }),
+      T1,
+    );
+    const right = makeBackup(
+      makeData({
+        readingSessions: [
+          readingSession(),
+          readingSession({ id: 'reading-b', articleId: 'article-b' }),
+        ],
+        practiceSessions: [{ ...practice, markedWords: ['bonjour', 'mot'] }],
+        settings: zhSettings,
+      }),
+      T2,
+    );
+
+    expect(haveSameSyncedLearningData(left, right)).toBe(true);
+    expect(isCurrentBackupPayload(left)).toBe(true);
+
+    const changed = makeBackup(
+      makeData({ readingProgress: [progress()] }),
+      T2,
+    );
+    expect(haveSameSyncedLearningData(left, changed)).toBe(false);
+
+    expect(isCurrentBackupPayload(makeV2Backup(makeData()))).toBe(false);
+    expect(isCurrentBackupPayload('not json')).toBe(false);
+  });
+
+  it('recognizes a remote backup that already holds the merged learning data', () => {
+    const local = makeBackup(
+      makeData({
+        practiceSessions: [
+          practiceSession({ markedWords: ['mot'] }),
+        ],
+        settings: zhSettings,
+      }),
+    );
+    const remote = makeBackup(
+      makeData({
+        practiceSessions: [
+          practiceSession({ markedWords: ['bonjour', 'mot'] }),
+        ],
+        settings: frSettings,
+      }),
+    );
+
+    expect(
+      haveSameSyncedLearningData(remote, mergeBackups(local, remote)),
+    ).toBe(true);
+
+    const mergedWithLocalChange = mergeBackups(
+      makeBackup(makeData({ readingProgress: [progress()] })),
+      remote,
+    );
+    expect(haveSameSyncedLearningData(remote, mergedWithLocalChange)).toBe(
+      false,
+    );
+  });
+
+  it('does not notify local record subscribers when applying a remote backup', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToLocalStudyRecords(listener);
+    try {
+      const remote = makeBackup(
+        makeData({ readingSessions: [readingSession()] }),
+        T1,
+      );
+
+      applyBackup(remote, 'merge', { source: 'sync' });
+      expect(listener).not.toHaveBeenCalled();
+
+      applyBackup(remote, 'replace', { source: 'sync' });
+      expect(listener).not.toHaveBeenCalled();
+
+      applyBackup(remote, 'merge');
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('summarizes the study data without advanced analytics', () => {

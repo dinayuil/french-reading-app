@@ -23,6 +23,8 @@ import {
   syncWebDav,
   type WebDavConfig,
 } from '../features/sync/webdav';
+import type { AutomaticWebDavStatus } from '../features/sync/useAutomaticWebDavSync';
+import { runWebDavExclusively } from '../features/sync/webdavQueue';
 import { exportDataFile } from '../platform/files';
 import { supportsWebDav } from '../platform/http';
 import {
@@ -49,6 +51,7 @@ import '../styles/data.css';
 
 interface SettingsPageProps {
   releaseUpdates?: ReleaseUpdates | null;
+  automaticSync?: AutomaticWebDavStatus | null;
 }
 
 const SYNC_ERROR_CODES = [
@@ -95,7 +98,7 @@ function backupFilename(date = new Date()): string {
   return `lire-en-francais-study-backup-${year}-${month}-${day}.json`;
 }
 
-export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
+export default function SettingsPage({ releaseUpdates, automaticSync }: SettingsPageProps) {
   const { t, i18n } = useTranslation();
   const version = useStudyDataVersion();
   const [webdavAvailable] = useState(supportsWebDav);
@@ -169,6 +172,26 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
       : { dateStyle: 'medium' };
     return new Intl.DateTimeFormat(locale, options).format(new Date(iso));
   };
+
+  const automaticSyncMessage = () => {
+    if (!savedPassword || !automaticSync || syncing) return null;
+    switch (automaticSync.state) {
+      case 'syncing':
+        return t('settings.sync.automaticBusy');
+      case 'offline':
+        return t('settings.sync.automaticOffline');
+      case 'success':
+        return t('settings.sync.automaticSuccess', {
+          time: formatDate(automaticSync.syncedAt, true),
+        });
+      case 'error':
+        return t('settings.sync.automaticError', {
+          reason: t(`settings.sync.errors.${automaticSync.code ?? 'generic'}`),
+        });
+    }
+  };
+
+  const automaticStatusText = automaticSyncMessage();
 
   const refreshImportedSettings = (next: Settings) => {
     setSettings(next);
@@ -318,24 +341,29 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
     setSyncing(true);
 
     try {
-      const result = await syncWebDav(config);
-      notifyStudyDataChanged();
+      const result = await runWebDavExclusively(async () => {
+        const synced = await syncWebDav(config);
+        notifyStudyDataChanged();
 
-      try {
-        saveWebDavSettings({ url: config.url, username: config.username });
-      } catch {
-        // The secure store also keeps the address and username.
-      }
+        try {
+          saveWebDavSettings({ url: config.url, username: config.username });
+        } catch {
+          // The secure store also keeps the address and username.
+        }
 
-      if (password !== savedPassword) {
+        if (password === savedPassword) return synced;
         try {
           await saveWebDavCredentials(config);
-          setSavedCredentials(config);
+          return synced;
         } catch {
-          setSyncNotice({ tone: 'error', key: 'settings.sync.credentialsSaveError' });
-          return;
+          return null;
         }
+      });
+      if (!result) {
+        setSyncNotice({ tone: 'error', key: 'settings.sync.credentialsSaveError' });
+        return;
       }
+      setSavedCredentials(config);
       setWebdavPassword('');
       setSyncNotice({
         tone: 'success',
@@ -672,6 +700,9 @@ export default function SettingsPage({ releaseUpdates }: SettingsPageProps) {
                 {syncing ? t('settings.sync.busy') : t('settings.sync.button')}
               </button>
               <NoticeMessage notice={syncNotice} />
+              {automaticStatusText && (
+                <p className="data-sync__hint" role="status">{automaticStatusText}</p>
+              )}
             </div>
           </form>
         </section>
