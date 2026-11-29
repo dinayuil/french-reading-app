@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,6 +6,7 @@ import VocabularyPage from './VocabularyPage';
 import {
   addVocabulary,
   listVocabulary,
+  reviewVocabulary,
 } from '../features/vocabulary/vocabulary';
 import { i18n } from '../i18n';
 
@@ -39,6 +40,8 @@ describe('VocabularyPage', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     await act(async () => {
       await i18n.changeLanguage('fr');
     });
@@ -175,5 +178,75 @@ describe('VocabularyPage', () => {
     expect(
       within(entry).getByRole('button', { name: /修改释义.*flâner/ }),
     ).toBeInTheDocument();
+  });
+
+  it('reveals cards, persists each rating, and makes the unknown card available again when due', async () => {
+    const now = Date.parse('2026-11-29T10:00:00.000Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await act(async () => {
+      await i18n.changeLanguage('zh');
+    });
+    addVocabulary({
+      term: 'flâner',
+      translation: '漫步，闲逛',
+      context: 'Il aime flâner le long de la Seine.',
+      articleId: 'article-a',
+      articleTitle: 'Article A',
+    });
+    const page = renderPage();
+    await userEvent.click(screen.getByRole('button', { name: '开始复习' }));
+    expect(screen.getByText('flâner')).toBeVisible();
+    expect(screen.queryByText('漫步，闲逛')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^认识/ })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: '查看释义' }));
+    expect(screen.getByText('漫步，闲逛')).toBeVisible();
+    expect(screen.getByText('Il aime flâner le long de la Seine.')).toBeVisible();
+    const unknown = screen.getByRole('button', { name: /^不认识/ });
+    const storageWrite = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('quota exceeded');
+    });
+    await userEvent.click(unknown);
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(listVocabulary()[0]?.review).toBeUndefined();
+    storageWrite.mockRestore();
+
+    await userEvent.click(unknown);
+    expect(listVocabulary()[0]?.review?.dueAt).toBe('2026-11-29T10:10:00.000Z');
+
+    page.unmount();
+    const reloaded = renderPage();
+    const startBeforeDue = screen.queryByRole('button', { name: '开始复习' });
+    expect(startBeforeDue?.matches(':enabled') ?? false).toBe(false);
+    clock.mockReturnValue(now + 600_000);
+    act(() => window.dispatchEvent(new Event('focus')));
+
+    await userEvent.click(screen.getByRole('button', { name: '开始复习' }));
+    await userEvent.click(screen.getByRole('button', { name: '查看释义' }));
+    await userEvent.click(screen.getByRole('button', { name: /^认识/ }));
+    expect(listVocabulary()[0]?.review).toMatchObject({
+      knownStreak: 1,
+      dueAt: '2026-11-30T10:10:00.000Z',
+    });
+    reloaded.unmount();
+  });
+
+  it('makes a newly due card available while the notebook stays open', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('zh');
+    });
+    vi.useFakeTimers();
+    const now = Date.parse('2026-11-29T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const entry = addVocabulary({ term: 'relire', articleId: 'a', articleTitle: 'Article A' });
+    reviewVocabulary(entry.id, 'unknown', now - 599_000);
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: '开始复习' })?.matches(':enabled') ?? false)
+      .toBe(false);
+    expect(screen.getByText(/^下次复习/)).toBeVisible();
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByRole('button', { name: '开始复习' })).toBeEnabled();
   });
 });

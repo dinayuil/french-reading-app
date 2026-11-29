@@ -4,7 +4,14 @@ import {
   isNonEmptyString,
   isRecord,
 } from '../data/validation';
-import type { VocabularyEntry } from '../../types/progress';
+import type { VocabularyEntry, VocabularyReview } from '../../types/progress';
+import {
+  isVocabularyReviewDue,
+  mergeVocabularyReviews,
+  normalizeVocabularyReview,
+  scheduleVocabularyReview,
+  type VocabularyReviewRating,
+} from './review';
 
 // Re-exported so feature consumers can import the entry shape with the API.
 export type { VocabularyEntry };
@@ -69,6 +76,8 @@ export function normalizeVocabularyEntry(
   if (value.deletedAt !== undefined) {
     entry.deletedAt = value.deletedAt;
   }
+  const review = normalizeVocabularyReview(value.review);
+  if (review) entry.review = review;
   return entry;
 }
 
@@ -91,7 +100,7 @@ function entryComparableKey(entry: VocabularyEntry): string {
  * same updatedAt; otherwise the latest updatedAt wins. Remaining ties use a
  * stable field ordering so both merge directions produce the same entry.
  */
-export function mergeVocabularyEntries(
+function mergeVocabularyContent(
   left: VocabularyEntry,
   right: VocabularyEntry,
 ): VocabularyEntry {
@@ -110,6 +119,15 @@ export function mergeVocabularyEntries(
   return entryComparableKey(left) >= entryComparableKey(right)
     ? left
     : right;
+}
+
+export function mergeVocabularyEntries(
+  left: VocabularyEntry,
+  right: VocabularyEntry,
+): VocabularyEntry {
+  const entry = mergeVocabularyContent(left, right);
+  const review = mergeVocabularyReviews(left.review, right.review);
+  return review === entry.review ? entry : { ...entry, review };
 }
 
 function compareVocabularyEntries(
@@ -219,6 +237,7 @@ export function addVocabularyBatch(
       createdAt: existing?.createdAt ?? now,
       updatedAt: existing ? nextTimestamp(existing.updatedAt) : now,
     };
+    if (existing?.review) entry.review = existing.review;
     byId.set(id, entry);
     changed = true;
     return entry;
@@ -249,6 +268,25 @@ export function updateVocabulary(
     updatedAt: nextTimestamp(existing.updatedAt),
   };
   writeVocabulary(next);
+}
+
+/** A stale card (already rated elsewhere or deleted) cannot overwrite progress. */
+export function reviewVocabulary(
+  id: string,
+  rating: VocabularyReviewRating,
+  now = Date.now(),
+): VocabularyReview | null {
+  const records = readStudyRecords();
+  const vocabulary = records.vocabulary ?? [];
+  const index = vocabulary.findIndex((entry) => entry.id === id);
+  const entry = vocabulary[index];
+  if (!entry || !isVocabularyReviewDue(entry, now)) return null;
+
+  const review = scheduleVocabularyReview(entry.review, rating, now);
+  const updated = vocabulary.slice();
+  updated[index] = { ...entry, review };
+  writeStudyRecords({ ...records, vocabulary: updated });
+  return review;
 }
 
 export function deleteVocabulary(id: string): void {

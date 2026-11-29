@@ -1,0 +1,585 @@
+/* Vocabulary review: summary, paper flashcard and completion */
+
+/* Summary ---------------------------------------------------------------- */
+.vocabulary-review-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+  padding: var(--space-4);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.vocabulary-review-summary__copy {
+  min-width: 0;
+}
+
+.vocabulary-review-summary__title {
+  margin-bottom: var(--space-2);
+  font-family: var(--font-article);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.vocabulary-review-summary__status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--color-text);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.vocabulary-review-summary__count {
+  color: var(--color-text);
+  font-family: var(--font-article);
+  font-size: 2.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.vocabulary-review-summary__unit {
+  color: var(--color-muted);
+}
+
+.vocabulary-review-summary__status--quiet {
+  color: var(--color-muted);
+  line-height: 1.6;
+}
+
+.vocabulary-review-summary__next {
+  margin-top: var(--space-1);
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.vocabulary-review-summary__start {
+  align-self: flex-start;
+  flex: none;
+}
+
+/* Session ---------------------------------------------------------------- */
+.vocabulary-review-session {
+  max-width: 44rem;
+  margin-inline: auto;
+}
+
+.vocabulary-review__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.vocabulary-review__heading {
+  min-width: 0;
+}
+
+.vocabulary-review__title {
+  font-family: var(--font-article);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.vocabulary-review__position {
+  margin-top: var(--space-1);
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.vocabulary-review__exit {
+  flex: none;
+  margin-left: auto;
+}
+
+.vocabulary-review__progress {
+  height: 6px;
+  margin-bottom: var(--space-6);
+  overflow: hidden;
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+}
+
+.vocabulary-review__progress-value {
+  display: block;
+  height: 100%;
+  background-color: var(--color-accent);
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+
+/* Paper card ------------------------------------------------------------- */
+.vocabulary-review-card {
+  position: relative;
+  margin-bottom: calc(var(--space-6) + 6px);
+  padding: var(--space-6) var(--space-4);
+  background: linear-gradient(
+    180deg,
+    var(--color-surface) 0%,
+    var(--color-surface-muted) 100%
+  );
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    0 2px 0 -1px var(--color-surface-muted),
+    0 2px 0 0 var(--color-border),
+    0 5px 0 -1px var(--color-surface-muted),
+    0 5px 0 0 var(--color-border),
+    0 16px 28px -20px var(--color-shadow-strong);
+}
+
+.vocabulary-review-card--front {
+  display: flex;
+  flex-direction: column;
+  min-height: 17rem;
+  text-align: center;
+}
+
+.vocabulary-review-card__term {
+  margin-block: auto;
+  color: var(--color-text);
+  font-family: var(--font-article);
+  font-size: clamp(2rem, 9vw, 3rem);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.vocabulary-review-card__term:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 3px solid var(--color-accent);
+  outline-offset: 8px;
+}
+
+.vocabulary-review-card--back .vocabulary-review-card__term {
+  margin-block: var(--space-6) var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  font-size: clamp(1.5rem, 5vw, 2rem);
+}
+
+.vocabulary-review-card__body {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.vocabulary-review-card__label {
+  margin-bottom: var(--space-2);
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.vocabulary-review-card__translation {
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--color-accent-light);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--color-text);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* Focus is moved here so the meaning is announced; the visible highlight is
+   the translation block itself, not an input-like focus ring. */
+.vocabulary-review-card__translation:focus {
+  outline: none;
+}
+
+.vocabulary-review-card__translation--empty {
+  background-color: var(--color-surface-subtle);
+  border-left-color: var(--color-border-strong);
+  border-left-style: dashed;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.vocabulary-review-card__hint {
+  margin-top: var(--space-2);
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.vocabulary-review-card__context {
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--color-border);
+}
+
+.vocabulary-review-card__context-text {
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-accent-border);
+  color: var(--color-muted);
+  font-family: var(--font-article);
+  font-size: 1rem;
+  font-style: italic;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* Actions and grading ---------------------------------------------------- */
+.vocabulary-review__actions {
+  display: flex;
+  justify-content: center;
+}
+
+.vocabulary-review__reveal {
+  width: 100%;
+  min-height: 52px;
+  font-size: 1rem;
+}
+
+.vocabulary-review__grade-panel {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.vocabulary-review__grades {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.vocabulary-review__grade {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-height: 60px;
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.vocabulary-review__grade-label {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.vocabulary-review__grade-due {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.vocabulary-review__grade--known {
+  background-color: var(--color-success-light);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+.vocabulary-review__grade--known:hover {
+  border-color: var(--color-success);
+}
+
+.vocabulary-review__grade--unknown {
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-border);
+}
+
+.vocabulary-review__grade--unknown:hover {
+  background-color: var(--color-danger-light);
+  border-color: var(--color-danger);
+}
+
+.vocabulary-review__grade-panel .vocabulary-review__error {
+  margin-top: 0;
+}
+
+/* Completion ------------------------------------------------------------- */
+.vocabulary-review-complete {
+  max-width: 40rem;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-4);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.vocabulary-review-complete__kicker {
+  margin-bottom: var(--space-2);
+  color: var(--color-accent);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.vocabulary-review-complete__title {
+  margin-bottom: var(--space-4);
+  font-family: var(--font-article);
+  font-size: clamp(1.75rem, 6vw, 2rem);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.vocabulary-review-complete__counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: var(--space-4);
+  overflow: hidden;
+  background-color: var(--color-border);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.vocabulary-review-complete__count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--color-surface);
+}
+
+.vocabulary-review-complete__count-label {
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.35;
+  text-transform: uppercase;
+}
+
+.vocabulary-review-complete__count-value {
+  color: var(--color-text);
+  font-family: var(--font-article);
+  font-size: 2.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.vocabulary-review-complete__finish {
+  width: 100%;
+}
+
+/* Per-word schedule chip ------------------------------------------------- */
+.vocabulary-review-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.vocabulary-review-due__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background-color: currentColor;
+  border-radius: 50%;
+}
+
+.vocabulary-review-due__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vocabulary-review-due--new {
+  background-color: var(--color-success-light);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+.vocabulary-review-due--due {
+  background-color: var(--color-accent-light);
+  border-color: var(--color-accent-border);
+  color: var(--color-accent);
+}
+
+.vocabulary-review-due--scheduled {
+  color: var(--color-muted);
+}
+
+/* Motion ----------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .vocabulary-review__progress-value {
+    transition: none;
+  }
+}
+
+/* Responsive ------------------------------------------------------------- */
+@media (min-width: 360px) {
+  .vocabulary-review__grades {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 480px) {
+  .vocabulary-review__reveal {
+    width: auto;
+    min-width: 14rem;
+    padding-inline: var(--space-8);
+  }
+}
+
+@media (max-width: 559px) {
+  .vocabulary-review-summary__start,
+  .vocabulary-review-complete__finish {
+    width: 100%;
+  }
+
+  .vocabulary-review__top {
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+  }
+
+  .vocabulary-review__heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+  }
+
+  .vocabulary-review__title {
+    font-size: 1.125rem;
+  }
+
+  .vocabulary-review__position {
+    margin-top: 0;
+    font-size: 0.75rem;
+  }
+
+  .vocabulary-review__exit {
+    padding-inline: var(--space-3);
+    font-size: 0.875rem;
+  }
+
+  /* The position text carries the progress on small screens. */
+  .vocabulary-review__progress {
+    display: none;
+  }
+
+  .vocabulary-review-card {
+    margin-bottom: calc(var(--space-4) + 4px);
+    padding: var(--space-4);
+  }
+
+  .vocabulary-review-card--front {
+    min-height: 16rem;
+  }
+
+  .vocabulary-review-card--back .vocabulary-review-card__term {
+    margin-block: var(--space-3);
+    padding-bottom: var(--space-3);
+  }
+
+  .vocabulary-review-card__body {
+    gap: var(--space-3);
+  }
+
+  .vocabulary-review-card__label {
+    margin-bottom: var(--space-1);
+  }
+
+  .vocabulary-review-card__translation {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .vocabulary-review-card__context {
+    padding-top: var(--space-2);
+  }
+
+  .vocabulary-review-card__context-text {
+    padding-block: var(--space-1);
+  }
+
+  .vocabulary-review__grade-panel,
+  .vocabulary-review__grades {
+    gap: var(--space-2);
+  }
+
+  .vocabulary-review__grade {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .vocabulary-review__grade-label {
+    font-size: 0.9375rem;
+  }
+
+  .vocabulary-review__reveal {
+    min-height: 48px;
+  }
+}
+
+@media (min-width: 560px) {
+  .vocabulary-review-summary {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .vocabulary-review-summary__start {
+    width: auto;
+  }
+
+  .vocabulary-review-complete__finish {
+    width: auto;
+    min-width: 12rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .vocabulary-review-summary {
+    padding: var(--space-6);
+  }
+
+  .vocabulary-review-card {
+    padding: var(--space-8) var(--space-6);
+  }
+
+  .vocabulary-review-card--front {
+    min-height: 20rem;
+  }
+
+  .vocabulary-review-card--back .vocabulary-review-card__term {
+    margin-top: var(--space-8);
+  }
+
+  .vocabulary-review-complete {
+    padding: var(--space-8) var(--space-6);
+  }
+}

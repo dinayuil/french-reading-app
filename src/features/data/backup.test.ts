@@ -1142,6 +1142,37 @@ describe('study backups', () => {
     expect(readStudyData().vocabulary).toHaveLength(2);
   });
 
+  it('merges review progress with a newer translation and preserves both on restore', () => {
+    const entry = vocabularyEntry({ updatedAt: T1 });
+    const review = { lastReviewedAt: T2, dueAt: T3, knownStreak: 1 };
+    const reviewed = makeBackup(makeData({ vocabulary: [{ ...entry, review }] }));
+    const edited = makeBackup(makeData({
+      vocabulary: [{ ...entry, translation: '您好', updatedAt: T3 }],
+    }));
+    const merged = mergeBackups(reviewed, edited);
+    const expected = { ...entry, translation: '您好', updatedAt: T3, review };
+
+    expect(merged.data.vocabulary).toEqual([expected]);
+    expect(mergeBackups(edited, reviewed).data.vocabulary).toEqual([expected]);
+    expect(haveSameSyncedLearningData(merged, edited)).toBe(false);
+
+    applyBackup(parseBackup(JSON.stringify(merged)), 'replace');
+    expect(listVocabulary()).toEqual([expected]);
+    expect(createBackup().data.vocabulary).toEqual([expected]);
+  });
+
+  it('keeps deletions when importing a review made against an older copy', () => {
+    const entry = vocabularyEntry({ updatedAt: T1 });
+    const deleted = { ...entry, updatedAt: T2, deletedAt: T2 };
+    const review = { lastReviewedAt: T2, dueAt: T3, knownStreak: 1 };
+    const local = makeBackup(makeData({ vocabulary: [deleted] }));
+    const remote = makeBackup(makeData({ vocabulary: [{ ...entry, review }] }));
+
+    applyBackup(mergeBackups(local, remote), 'replace');
+    expect(listVocabulary()).toEqual([]);
+    expect(listVocabulary({ includeDeleted: true })).toEqual([{ ...deleted, review }]);
+  });
+
   it('rejects malformed new backup fields without writing', () => {
     seedSettings(zhSettings);
     saveReadingSession(readingSession());

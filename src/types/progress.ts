@@ -50,6 +50,12 @@ export interface Settings {
   dailyGoal?: number;
 }
 
+export interface VocabularyReview {
+  lastReviewedAt: string;
+  dueAt: string;
+  knownStreak: number;
+}
+
 export interface VocabularyEntry {
   /** Stable id derived from the article and normalized term. */
   id: string;
@@ -62,6 +68,8 @@ export interface VocabularyEntry {
   articleTitle: string;
   createdAt: string;
   updatedAt: string;
+  /** Absent for words that have never been reviewed. */
+  review?: VocabularyReview;
   /** Tombstone time; a deleted entry stays for merge conflict resolution. */
   deletedAt?: string;
 }

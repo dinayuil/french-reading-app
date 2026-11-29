@@ -1,18 +1,47 @@
-import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  VocabularyReviewDue,
+  VocabularyReviewSession,
+  VocabularyReviewSummary,
+} from '../components/VocabularyReview';
+import {
   deleteVocabulary,
   listVocabulary,
+  reviewVocabulary,
   updateVocabulary,
   type VocabularyEntry,
 } from '../features/vocabulary/vocabulary';
+import {
+  getVocabularyReviewQueue,
+  vocabularyReviewInterval,
+  type VocabularyReviewRating,
+} from '../features/vocabulary/review';
 import {
   notifyStudyDataChanged,
   useStudyDataVersion,
 } from '../lib/studyDataEvents';
 import '../styles/data.css';
 import '../styles/vocabulary.css';
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+interface ReviewSession {
+  remainingIds: string[];
+  knownCount: number;
+  unknownCount: number;
+  revealedId: string | null;
+  saveError: boolean;
+}
 
 function normalizeSearch(value: string): string {
   return value
@@ -35,6 +64,8 @@ export default function VocabularyPage() {
   const navigate = useNavigate();
   const fromReading = state?.fromReading === true;
   const version = useStudyDataVersion();
+  const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
+  const [clockTick, refreshReviewClock] = useReducer((tick: number) => tick + 1, 0);
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -43,10 +74,21 @@ export default function VocabularyPage() {
     { tone: 'success' | 'error'; text: string } | null
   >(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const returnFocus = useRef(false);
 
   useLayoutEffect(() => {
     if (fromReading) window.scrollTo(0, 0);
   }, [fromReading]);
+
+  const inReview = reviewSession !== null;
+  useLayoutEffect(() => {
+    if (inReview || returnFocus.current) window.scrollTo(0, 0);
+    if (!inReview && returnFocus.current) {
+      returnFocus.current = false;
+      titleRef.current?.focus({ preventScroll: true });
+    }
+  }, [inReview]);
 
   const entries = useMemo(() => {
     const all = listVocabulary();
@@ -70,6 +112,41 @@ export default function VocabularyPage() {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return '—';
     return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date);
+  };
+  const reviewTimeFormat = useMemo(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+    [locale],
+  );
+  const now = Date.now();
+  const dueQueue = getVocabularyReviewQueue(entries, now);
+  const nextDue = entries.reduce((next, entry) => {
+    if (!entry.review) return next;
+    const dueAt = Date.parse(entry.review.dueAt);
+    return dueAt > now ? Math.min(next, dueAt) : next;
+  }, Infinity);
+
+  useEffect(() => {
+    if (!Number.isFinite(nextDue)) return;
+    const delay = Math.min(Math.max(0, nextDue - Date.now()), MAX_TIMEOUT_MS);
+    const timer = window.setTimeout(refreshReviewClock, delay);
+    return () => window.clearTimeout(timer);
+  }, [nextDue, clockTick]);
+
+  const startReview = () => {
+    const remainingIds = getVocabularyReviewQueue(entries, Date.now()).map(({ id }) => id);
+    if (remainingIds.length === 0) return;
+    setReviewSession({
+      remainingIds,
+      knownCount: 0,
+      unknownCount: 0,
+      revealedId: null,
+      saveError: false,
+    });
+  };
+
+  const exitReview = () => {
+    returnFocus.current = true;
+    setReviewSession(null);
   };
 
   const startEditing = (entry: VocabularyEntry) => {
@@ -115,6 +192,72 @@ export default function VocabularyPage() {
 
   const hasQuery = query.trim().length > 0;
 
+  if (reviewSession) {
+    const available = new Map(dueQueue.map((entry) => [entry.id, entry]));
+    const remainingIds = reviewSession.remainingIds.filter((id) => available.has(id));
+    const entry = available.get(remainingIds[0]);
+    const answered = reviewSession.knownCount + reviewSession.unknownCount;
+
+    const rate = (rating: VocabularyReviewRating) => {
+      if (!entry || reviewSession.revealedId !== entry.id) return;
+      let saved;
+      try {
+        saved = reviewVocabulary(entry.id, rating);
+      } catch {
+        setReviewSession((current) => current && { ...current, saveError: true });
+        return;
+      }
+      setReviewSession((current) => {
+        if (!current?.remainingIds.includes(entry.id)) return current;
+        return {
+          remainingIds: current.remainingIds.filter((id) => id !== entry.id),
+          knownCount: current.knownCount + (saved && rating === 'known' ? 1 : 0),
+          unknownCount: current.unknownCount + (saved && rating === 'unknown' ? 1 : 0),
+          revealedId: null,
+          saveError: false,
+        };
+      });
+      notifyStudyDataChanged();
+    };
+
+    const relativeTime = new Intl.RelativeTimeFormat(locale);
+    const formatRatingInterval = (rating: VocabularyReviewRating) => {
+      const { amount, unit } = vocabularyReviewInterval(entry?.review, rating);
+      return relativeTime.format(amount, unit);
+    };
+
+    return (
+      <div className="container page vocabulary-page">
+        <h1 className="sr-only">{t('vocabulary.title')}</h1>
+        {entry ? (
+          <VocabularyReviewSession
+            entry={entry}
+            position={answered + 1}
+            total={answered + remainingIds.length}
+            revealed={reviewSession.revealedId === entry.id}
+            onReveal={() => setReviewSession({
+              ...reviewSession,
+              revealedId: entry.id,
+              saveError: false,
+            })}
+            onRate={rate}
+            knownDueLabel={formatRatingInterval('known')}
+            unknownDueLabel={formatRatingInterval('unknown')}
+            saveError={reviewSession.saveError}
+            onExit={exitReview}
+          />
+        ) : (
+          <VocabularyReviewSession
+            entry={null}
+            knownCount={reviewSession.knownCount}
+            unknownCount={reviewSession.unknownCount}
+            onExit={exitReview}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="container page vocabulary-page">
       <header className="vocabulary-header">
@@ -129,7 +272,7 @@ export default function VocabularyPage() {
         )}
         <div>
           <p className="vocabulary-header__kicker">{t('vocabulary.kicker')}</p>
-          <h1 className="page__title vocabulary-header__title">
+          <h1 ref={titleRef} tabIndex={-1} className="page__title vocabulary-header__title">
             {t('vocabulary.title')}
           </h1>
           <p className="vocabulary-header__intro">
@@ -142,6 +285,14 @@ export default function VocabularyPage() {
             : t('vocabulary.count', { count: entries.length })}
         </p>
       </header>
+
+      {entries.length > 0 && (
+        <VocabularyReviewSummary
+          dueCount={dueQueue.length}
+          nextDueLabel={Number.isFinite(nextDue) ? reviewTimeFormat.format(nextDue) : null}
+          onStart={startReview}
+        />
+      )}
 
       <div className="vocabulary-search">
         <label className="vocabulary-search__label" htmlFor="vocabulary-search">
@@ -211,6 +362,7 @@ export default function VocabularyPage() {
             const editing = editingId === entry.id;
             const confirming = confirmingId === entry.id;
             const termId = `vocabulary-term-${entry.id}`;
+            const dueAt = entry.review ? Date.parse(entry.review.dueAt) : null;
             return (
               <li key={entry.id} className="vocabulary-entry">
                 <article aria-labelledby={termId}>
@@ -308,6 +460,14 @@ export default function VocabularyPage() {
                         date: formatDate(entry.createdAt),
                       })}
                     </time>
+                    {dueAt !== null ? (
+                      <VocabularyReviewDue
+                        kind={dueAt <= now ? 'due' : 'scheduled'}
+                        dueLabel={dueAt <= now ? undefined : reviewTimeFormat.format(dueAt)}
+                      />
+                    ) : (
+                      <VocabularyReviewDue kind="new" />
+                    )}
                     <button
                       type="button"
                       className="vocabulary-entry__delete"

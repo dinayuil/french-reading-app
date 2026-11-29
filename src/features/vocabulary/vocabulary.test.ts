@@ -4,8 +4,10 @@ import {
   createVocabularyId,
   deleteVocabulary,
   listVocabulary,
+  reviewVocabulary,
   updateVocabulary,
 } from './vocabulary';
+import { getVocabularyReviewQueue } from './review';
 import { readStudyRecords } from '../data/studyData';
 
 describe('vocabulary', () => {
@@ -153,6 +155,44 @@ describe('vocabulary', () => {
     expect(Date.parse(updated.updatedAt)).toBeGreaterThan(
       Date.parse(entry.updatedAt),
     );
+  });
+
+  it('extends known intervals, retries unknown cards in ten minutes and resets the streak', () => {
+    const entry = addVocabulary({ term: 'bonjour', articleId: 'a', articleTitle: 'A' });
+    const now = Date.parse('2026-11-29T10:00:00.000Z');
+    const first = reviewVocabulary(entry.id, 'known', now);
+    expect(first).toEqual({
+      lastReviewedAt: '2026-11-29T10:00:00.000Z',
+      dueAt: '2026-11-30T10:00:00.000Z',
+      knownStreak: 1,
+    });
+    expect(reviewVocabulary(entry.id, 'known', now)).toBeNull();
+
+    const second = reviewVocabulary(entry.id, 'known', Date.parse(first!.dueAt));
+    expect(second).toMatchObject({ dueAt: '2026-12-03T10:00:00.000Z', knownStreak: 2 });
+    const retry = reviewVocabulary(entry.id, 'unknown', Date.parse(second!.dueAt));
+    expect(retry).toMatchObject({ dueAt: '2026-12-03T10:10:00.000Z', knownStreak: 0 });
+    const afterRetry = reviewVocabulary(entry.id, 'known', Date.parse(retry!.dueAt));
+    expect(afterRetry).toMatchObject({ dueAt: '2026-12-04T10:10:00.000Z', knownStreak: 1 });
+    expect(listVocabulary()[0]).toMatchObject({
+      review: afterRetry,
+      updatedAt: entry.updatedAt,
+    });
+  });
+
+  it('queues the oldest due cards before new words and leaves future and deleted cards out', () => {
+    const [fresh, early, late, future, deleted] = [
+      'nouveau', 'hier', 'aujourd’hui', 'demain', 'supprimé',
+    ].map((term) => addVocabulary({ term, articleId: 'a', articleTitle: 'A' }));
+    const now = Date.parse('2026-11-29T10:00:00.000Z');
+    reviewVocabulary(early.id, 'unknown', Date.parse('2026-11-28T10:00:00.000Z'));
+    reviewVocabulary(late.id, 'unknown', Date.parse('2026-11-29T09:50:00.000Z'));
+    reviewVocabulary(future.id, 'known', now);
+    deleteVocabulary(deleted.id);
+
+    expect(getVocabularyReviewQueue(listVocabulary({ includeDeleted: true }), now)
+      .map((entry) => entry.id)).toEqual([early.id, late.id, fresh.id]);
+    expect(reviewVocabulary(deleted.id, 'known', now)).toBeNull();
   });
 
   it('ignores updates and deletes for missing or already deleted entries', () => {
